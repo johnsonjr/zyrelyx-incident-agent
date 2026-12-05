@@ -2,12 +2,12 @@
 
 **Video:** ≤180 seconds, screen recording of the live system only (no slides except Beat 1–2 title cards)
 **Storyboard source:** `DEMO_STORY.md` — 6 beats, mapped 1:1 below
-**Recording target:** Final recording Dec 6, 2026, against the live deployment
+**Recording target:** A current build running locally or on a verified deployment
 **Total runtime:** 3:00 exactly — do not overrun
 
 > **Honesty rules for this recording — read before filming**
 > - Synthetic telemetry is labelled **"synthetic telemetry"** on screen whenever it appears, and the narration says the words "synthetic telemetry" out loud the first time it is shown in each beat where it appears.
-> - UPDATE Dec 5, 2026: a live LLM route is now verified — Claude Haiku 4.5 via OpenRouter — and the eval suite was measured against it (citation rate 1.0, completion 1.0, p95 9.97s) as well as against the deterministic stub provider (identical rates, p95 0.1s). Record the demo against the LIVE deployment with the live provider, and use the Beat 5 narration variant marked LIVE below. If the recording is ever made against the stub, use the STUB variant instead — never mix them.
+> - The Dec 5 recording and OpenRouter evaluation cover the pre-remediation build. For a new recording, use the actual provider and environment on screen and identify published measurements by build.
 > - Every number spoken in Beat 5 is a measured number from the published eval report, inserted via the placeholders below. If a number fails its pre-registered threshold, say the measured number anyway — pass or fail.
 > - If it is on screen, it must reproduce on the live deployment. No mocked-up screens, no pre-baked results.
 
@@ -95,7 +95,7 @@
 
 ### Narration (word-for-word)
 
-> "Now the same alert, live. The agents take it from here. First, the triage agent classifies it — severity, service, and incident type. Next, the diagnostic agents run real tool calls — logs, metrics, and health checks against the demo service — working from synthetic telemetry, and every call returns evidence with its own ID. The draft report then assembles claim by claim, and each claim is mapped to the tool output it rests on. Watch this step. The verifier checks every claim against the evidence — and it rejects this one, because no tool output supports it. Only the cited claims ship. What is left is a verified incident timeline and a postmortem draft where every line traces back to evidence. And here is the same run as an OpenTelemetry trace — every agent step is a span you can inspect."
+> "Now the same alert, live. The agents take it from here. First, the triage agent classifies it — severity, service, and incident type. Next, the diagnostic agents run real tool calls — logs, metrics, and health checks against the demo service — working from synthetic telemetry, and every call returns evidence with its own ID. The draft report then assembles claim by claim, and each claim is mapped to the tool output it rests on. Watch this step. The verifier checks every claim against the evidence — and it rejects this one, because no tool output supports it. The verifier checks the cited outputs and renders the supported facts. The timeline and postmortem use those same verified findings, with suggested actions labeled separately. And here is the same run as an OpenTelemetry trace — every agent step is a span you can inspect."
 
 ### Director note
 
@@ -169,12 +169,12 @@
 
 ### Narration (word-for-word)
 
-> "Every claim cited. Every failure absorbed. It is deployed live — the link is in the submission. Open it, and run it yourself."
+> "The repository contains the code, evidence, and steps to run this demo."
 
 ### Director note
 
 - ~21 words in 10 seconds. Finish speaking by 2:58 so the end card lands in silence.
-- The invitation is literal: the live link in the submission must work. Verify it immediately before the final recording.
+- If a hosted link is included, verify the endpoint and complete an incident run before recording.
 
 ---
 
@@ -186,5 +186,5 @@
 - [ ] Verifier rejection in Beat 3 is readable at normal playback speed
 - [ ] Failure injection in Beat 4 completes with a visible degraded-mode note, with zero manual help
 - [ ] Eval report (Beat 5) is the published report, and the three numbers on screen match the narration
-- [ ] No narration line names a model or claims live LLM inference
+- [ ] Provider and model statements match the recorded run
 - [ ] Total runtime checked at ≤3:00

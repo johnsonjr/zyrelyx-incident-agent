@@ -1,45 +1,50 @@
 # Verified Incident Response — a verification-first multi-agent on-call copilot
 
-An alert fires. A triage agent classifies it. Diagnostic agents run real tool
-calls against a telemetry service (logs / metrics / health / deploy events). A
-draft incident report is assembled in which **every claim cites a tool-output
-id**. Then a separate **verifier agent** checks each claim against the tool
-evidence and rejects anything the evidence does not support. Only verified
-claims ship — as an incident timeline plus a postmortem draft, with
-OpenTelemetry traces for every step.
+The agent triages an alert and collects synthetic health, metric, log and
+deploy evidence. A model proposes structured claims and citations. A
+deterministic verifier checks each claim against the specific outputs it cites.
+The report renders factual text from those checked facts and observations.
+The timeline and postmortem use the verified claims. Suggested remediation is
+labeled separately, and triage is a preliminary model assessment.
 
-The demo scenario is synthetic telemetry (labelled as such everywhere it
-appears): "Retry storm drowns the payments DB pool" — a bad deploy removes
-retry backoff, a connection pool saturates, and a plausible-but-false claim
-("the TLS certificate expired") is planted in the telemetry for the verifier
-to catch if it is drafted (the deterministic provider drafts it every time;
-the verifier's catch rate on injected false claims is 10/10 — see
-`evidence/`).
+The demo fixture models a retry storm that saturates the payments API's
+connection pool. It includes a certificate warning as a decoy. The stub
+provider proposes this false cause so the rejection is visible during a run.
 
 ## Links
 
 - **Repo:** https://github.com/johnsonjr/zyrelyx-incident-agent
 - **Demo video:** `demo/demo-video.mp4` (179s, narrated, captioned;
   production notes in `evidence/RECORDING_NOTES.md`)
-- **Live URL:** pending the Cloud Run deploy (Bolt B3 — `deploy.sh` is
-  one-command ready; blocked on the hosting billing step)
+- **Live URL:** pending an authorized and verified Cloud Run deployment.
+- **Remediation status:** see [the QA checkpoint](.qa/CHECKPOINT.md).
 
 ## Status
 
 - Built fresh during the **Dec 1–7, 2026** Zyrelyx sprint window. No code from
   any pre-window project.
-- LLM access sits behind ONE client interface (`app/llm.py`), provider chosen
-  by env: `LLM_PROVIDER=openrouter` (default live route, model
-  `LLM_MODEL=anthropic/claude-haiku-4.5`), `LLM_PROVIDER=anthropic` (direct
-  Anthropic API, Claude Haiku 5.5), or `LLM_PROVIDER=stub` (deterministic
-  offline provider used in tests).
-- The verifier is evidence logic, not vibes: a claim ships only if its cited
-  tool outputs exist and its stated facts match the telemetry values.
+- `LLM_PROVIDER=stub` is the application and deployment default. It makes
+  no external inference calls. `openrouter` defaults to
+  `anthropic/claude-haiku-4.5`. `anthropic` defaults to `claude-haiku-5-5`.
+  Set `LLM_MODEL` to override a live provider's default.
+- The default diagnostic scope collects health, metrics, logs and deployments
+  for the fixture. Set `diagnostic_scope` to `health` in a JSON alert for a
+  health and metrics run. A bounded triage hint only prioritizes selected tools.
+- Provider calls have an eight-second step budget. The pipeline defaults to a
+  20-second incident budget for provider waits and tool retries, followed by
+  local verification and rendering. Provider failures and tool retries appear in
+  `degraded_mode`.
+- `POST /run` limits requests to two active runs and 15 starts per minute per
+  process. Live inference requires a configured `RUN_API_TOKEN` and an
+  `Authorization: Bearer <token>` header. Stub runs stay public by default.
+- Trace retention is limited to 50 recent traces. Set `TRACE_DB_PATH` to a
+  writable SQLite path on persistent storage to retain completed traces across
+  restarts.
 
 ## Setup
 
 ```bash
-python3 -m venv .venv
+python3.12 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 cp hooks/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
 ```
@@ -59,7 +64,7 @@ Run the pipeline once (CLI):
 Run the server:
 
 ```bash
-.venv/bin/uvicorn app.server:app --port 8080
+.venv/bin/uvicorn app.server:app --port 3000
 # GET  /            status page
 # POST /run         run the scripted incident, returns the verified report JSON
 # GET  /traces      list recent incident traces

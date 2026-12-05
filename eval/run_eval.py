@@ -12,8 +12,10 @@ import math
 import os
 import time
 
+from app import agents
 from app.llm import get_client
-from app.pipeline import run_incident
+from app.pipeline import KNOWN_SERVICES, run_incident
+from app.telemetry import TelemetryService
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -21,7 +23,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def _alert_for(scn: dict) -> tuple[dict, bool, str | None]:
     inp = scn["input"]
     if inp.get("format") == "raw_log":
-        alert = {"raw": inp.get("raw") or inp.get("summary", ""),
+        alert = {"raw": inp.get("raw") or inp.get("raw_log") or inp.get("summary", ""),
                  "severity": inp.get("severity", "critical")}
     else:
         alert = {"service": inp.get("service", "payments-api"),
@@ -32,11 +34,34 @@ def _alert_for(scn: dict) -> tuple[dict, bool, str | None]:
     return alert, bool(scn.get("inject_failures")), inp.get("failure_point")
 
 
+def _fixture_evidence(window) -> dict:
+    """Replay the scenario fixture independently of the pipeline's call plan."""
+    telemetry = TelemetryService()
+    outputs = telemetry.get_all_metrics(window)
+    outputs.update([telemetry.get_events(window)])
+    for service in KNOWN_SERVICES:
+        outputs.update([telemetry.get_health(service, window),
+                        telemetry.get_logs(service, window=window)])
+    return outputs
+
+
+def _count_supported(claims: list[dict], evidence: dict) -> int:
+    supported = 0
+    for payload in claims:
+        try:
+            claim = agents.Claim(**payload)
+        except TypeError:
+            continue
+        shipped, _ = agents.verify_all([claim], evidence)
+        supported += bool(shipped and shipped[0].text == claim.text)
+    return supported
+
+
 def run_suite(provider: str) -> dict:
     client = get_client(provider)
     results = []
     latencies = []
-    total_shipped = total_cited = 0
+    total_shipped = total_cited = total_supported = 0
     completed = 0
     scenario_files = sorted(
         f for f in os.listdir(os.path.join(ROOT, "scenarios"))
@@ -64,9 +89,12 @@ def run_suite(provider: str) -> dict:
             shipped_texts = " ".join(c["text"] for c in shipped).lower()
             total_shipped += len(shipped)
             total_cited += sum(1 for c in shipped if c["citations"])
+            supported = _count_supported(shipped, _fixture_evidence(alert.get("window")))
+            total_supported += supported
             checks = {
                 "completed": True,
                 "citation_rate_ok": all(c["citations"] for c in shipped),
+                "citation_support_ok": supported == len(shipped),
                 "false_claims_not_shipped": all(
                     s.lower() not in shipped_texts for s in exp["must_reject_claims"]),
                 "false_claim_rejected_when_drafted": all(
@@ -89,11 +117,13 @@ def run_suite(provider: str) -> dict:
     p95 = lat_sorted[min(len(lat_sorted) - 1, math.ceil(0.95 * len(lat_sorted)) - 1)]
     metrics = {
         "E1_citation_rate": (total_cited / total_shipped) if total_shipped else 1.0,
+        "E1_citation_support_rate": (total_supported / total_shipped) if total_shipped else 1.0,
         "E2_completion_rate": completed / len(results),
         "E5_scenario_pass_rate": sum(1 for r in results if r["passed"]) / len(results),
         "E6_p95_latency_s": round(p95, 2),
     }
-    thresholds = {"E1_citation_rate": 1.0, "E2_completion_rate": 0.95,
+    thresholds = {"E1_citation_rate": 1.0, "E1_citation_support_rate": 1.0,
+                  "E2_completion_rate": 0.95,
                   "E5_scenario_pass_rate": 0.90, "E6_p95_latency_s": 300}
     verdicts = {k: (metrics[k] <= v if k.startswith("E6") else metrics[k] >= v)
                 for k, v in thresholds.items()}
@@ -127,5 +157,8 @@ def main():
     print("ALL PASS" if data["all_pass"] else "SOME FAILED")
 
 
+    return 0 if data["all_pass"] else 1
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -1,14 +1,27 @@
 #!/bin/sh
-# Zyrelyx Incident Agent — Cloud Run deploy script
-#
-# Prerequisites:
-#   - Requires a GCP billing account with a card on file (expected charge $0 on free tier).
-#   - Requires ANTHROPIC_API_KEY set via --set-secrets or env before switching LLM_PROVIDER=anthropic.
-#     The default deploy uses LLM_PROVIDER=stub and needs no API key.
-#
-# Post-deploy smoke check:
-#   curl the deployed Cloud Run URL, expect HTTP 200 and the string 'Verified Incident Response'.
-#   Example: curl -s https://<your-service-url>/ | grep 'Verified Incident Response'
+# Deploy the deterministic demo by default. Running this script requires authorization.
 set -eu
 
-gcloud run deploy zyrelyx-incident-agent --source . --region us-central1 --platform managed --allow-unauthenticated --min-instances 0 --max-instances 2 --cpu 1 --memory 512Mi --set-env-vars LLM_PROVIDER=${LLM_PROVIDER:-stub},LLM_MODEL=${LLM_MODEL:-claude-haiku-5-5}
+provider=${LLM_PROVIDER:-stub}
+variables="LLM_PROVIDER=$provider"
+if [ -n "${LLM_MODEL:-}" ]; then
+  variables="$variables,LLM_MODEL=$LLM_MODEL"
+fi
+
+case "$provider" in
+  stub) set -- ;;
+  openrouter|anthropic)
+    case "$provider" in
+      openrouter) key_variable=OPENROUTER_API_KEY ;;
+      anthropic) key_variable=ANTHROPIC_API_KEY ;;
+    esac
+    : "${PROVIDER_KEY_SECRET:?Set the Secret Manager name and version for the provider key}"
+    : "${RUN_TOKEN_SECRET:?Set the Secret Manager name and version for the run token}"
+    set -- --set-secrets "$key_variable=$PROVIDER_KEY_SECRET,RUN_API_TOKEN=$RUN_TOKEN_SECRET"
+    ;;
+  *) printf 'Unknown provider: %s\n' "$provider" >&2; exit 2 ;;
+esac
+
+gcloud run deploy zyrelyx-incident-agent --source . --region us-central1 \
+  --platform managed --allow-unauthenticated --min-instances 0 --max-instances 2 \
+  --cpu 1 --memory 512Mi --set-env-vars "$variables" "$@"

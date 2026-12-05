@@ -19,7 +19,7 @@ An alert goes in one end; a verified incident timeline and a postmortem draft co
 3. **Diagnostic tool calls** — The diagnostic agents run real tool calls against the service — logs, metrics, and health checks. Every tool call returns evidence with its own tool-output ID. Nothing in the later report is allowed to rest on anything else.
 4. **Draft with claim→citation mapping** — A draft incident report is assembled claim by claim. Each claim is explicitly mapped to the tool-output ID (or IDs) it rests on. A claim with no mapping is not a claim yet — it is a liability, and it is treated that way.
 5. **Verification — unsupported claims are rejected** — A dedicated verifier agent checks every claim in the draft against the cited tool evidence. If the evidence does not support the claim, the verifier rejects it and it is removed before the report ships. This is not a style pass or a second draft — it is a gate, and the gate can say no.
-6. **Verified timeline + postmortem** — What survives verification becomes the output: a verified incident timeline and a postmortem draft in which every shipped claim traces back to a specific piece of tool evidence a reader can inspect.
+6. **Verified timeline + postmortem** — What survives verification becomes the output: a verified incident timeline and a postmortem draft rendered from checked facts and the supporting outputs cited by each claim. Suggested actions are labeled separately.
 
 Every agent step in the run is emitted as an OpenTelemetry span, so the full run — triage, each tool call, drafting, and each verifier decision — can be inspected as a single trace after the fact.
 
@@ -37,7 +37,7 @@ Most agent demos optimise for fluency: a confident, well-written answer, fast. T
 
 ## Measured results
 
-Measured with the project's scenario eval suite (the 10-scenario fallback set, run against the system on its live LLM route), auditing every shipped report. Thresholds were pre-registered before the build's test phase and were not edited afterwards. One scenario (s05, unknown-service handling) fails on a pre-registered expectation mismatch — its root-cause note is published in the repo evidence, and the 0.9 scenario pass rate it produces is reported as measured, at its ≥0.90 threshold.
+The pre-remediation build was measured with the project's scenario eval suite (the 10-scenario fallback set, run against the system on its live LLM route), auditing every shipped report. Thresholds were pre-registered before the build's test phase and were not edited afterwards. One scenario (s05, unknown-service handling) fails on a pre-registered expectation mismatch — its root-cause note is published in the repo evidence, and the 0.9 scenario pass rate it produces is reported as measured, at its ≥0.90 threshold.
 
 | Metric | Measured result | Pre-registered threshold |
 |---|---|---|
@@ -45,7 +45,7 @@ Measured with the project's scenario eval suite (the 10-scenario fallback set, r
 | End-to-end completion rate — incidents completing with zero manual steps / scenarios run (E2) | 1.0 | 0.95 |
 | Incident run latency — p95 wall-clock per incident, seconds | 9.97 | 300s |
 
-Results were measured two ways on Dec 5, 2026: against the live LLM route (Claude Haiku 4.5 via OpenRouter — claim-citation rate 1.0, completion rate 1.0, scenario pass rate 0.9, p95 latency 9.97s) and against the deterministic stub provider used in tests (identical rates; p95 0.1s). The agents' orchestration, tool calls, claim→citation mapping, and verifier gate are the shipped system in both runs.
+Results were measured two ways on Dec 5, 2026: against the live LLM route (Claude Haiku 4.5 via OpenRouter — claim-citation rate 1.0, completion rate 1.0, scenario pass rate 0.9, p95 latency 9.97s) and against the deterministic stub provider used in tests (identical rates; p95 0.1s). The unknown-service scenario stops before inference in both runs. The remediation branch was evaluated offline with the stub and recorded 9/10 scenarios, 100% citation presence and 100% citation support on fixture replay. The preregistered s05 mismatch remains visible. Current live-provider and hosted behavior await verification.
 
 The full measured report is published with the submission evidence. Numbers are reported as measured, pass or fail.
 

@@ -6,15 +6,21 @@ Everything below is for the browser pass AFTER the Cloud Run deploy
 (Bolt B3) lands. Do not submit from the pass — Gate 2 + JJ's click
 close the run.
 
+## Remediation sprint
+
+The local stub candidate is the branch under review. See the
+[QA checkpoint](.qa/CHECKPOINT.md) for test evidence and the readiness decision.
+The existing video shows the pre-remediation build. The hosted URL, current
+live-provider validation, and any Devpost updates are pending.
+
 ## Fields still to fill / update in the draft
 
 1. **Live demo / project URL field** ← the Cloud Run URL from the B3
    deploy. Verify it returns 200 and runs the incident before pasting.
 2. **Video link field** ← upload `demo/demo-video.mp4` (179s) to the
-   video host and paste the link. If the deploy lands with time to
-   spare, prefer the post-deploy re-record (restores Beat 6's
-   "deployed live" line — see `evidence/RECORDING_NOTES.md`,
-   deviation 1); the current cut is truthful either way.
+   video host and paste the link with its recording date and revision.
+   A new recording should show the current verified report boundary and
+   identify the environment and provider used.
 3. **Repo link field** ← https://github.com/johnsonjr/zyrelyx-incident-agent
    (ready now; confirm the push has landed and the tree is public).
 4. **Project story / description** ← replace with the final

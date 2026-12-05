@@ -5,9 +5,10 @@ to be absorbed or fall back is declared in the report's degraded_mode note.
 """
 from __future__ import annotations
 
+import math
 import time
-
-from opentelemetry import trace
+from concurrent.futures import Future, TimeoutError
+from threading import BoundedSemaphore, Thread
 
 from . import agents
 from .llm import LLMError, StubLLM, Usage, get_client
@@ -21,13 +22,70 @@ BASE_ALERT = {
     "source": "synthetic-alertmanager",
 }
 
-KNOWN_SERVICES = {"payments-api", "checkout-api"}
+DEPENDENCIES = {"payments-api": ("checkout-api",), "checkout-api": ("payments-api",)}
+KNOWN_SERVICES = tuple(DEPENDENCIES)
+DIAGNOSTIC_SCOPES = {
+    "full": frozenset({"health", "logs", "metrics", "events"}),
+    "health": frozenset({"health", "metrics"}),
+}
+_PROVIDER_SLOTS = BoundedSemaphore(2)
+DEFAULT_DEADLINE_SECONDS = 20.0
 
 
-def _call_tool(name: str, fn, notes: list[str], max_attempts: int = 3):
+def _provider_step(client, fn, deadline):
+    if type(client) is StubLLM:
+        return fn(client)
+    remaining = min(8.0, deadline - time.monotonic())
+    if remaining <= 0 or not _PROVIDER_SLOTS.acquire(blocking=False):
+        raise LLMError("provider capacity or deadline exhausted")
+    result = Future()
+
+    def invoke():
+        try:
+            result.set_result(fn(client))
+        except Exception as e:
+            result.set_exception(e)
+        finally:
+            _PROVIDER_SLOTS.release()
+
+    try:
+        Thread(target=invoke, daemon=True).start()
+    except RuntimeError:
+        _PROVIDER_SLOTS.release()
+        raise
+    try:
+        return result.result(timeout=max(0, min(remaining, deadline - time.monotonic())))
+    except TimeoutError as e:
+        raise LLMError("provider step exceeded its time budget") from e
+
+
+def _diagnostic_calls(telemetry, service, window, suspected_area, scope):
+    services = (service, *DEPENDENCIES[service])
+    groups = {
+        "health": [("get_health", svc, lambda svc=svc: telemetry.get_health(svc, window))
+                   for svc in services],
+        "logs": [("get_logs", svc, lambda svc=svc: telemetry.get_logs(svc, window=window))
+                 for svc in services],
+        "metrics": [("get_metrics", "all", lambda: telemetry.get_all_metrics(window))],
+        "events": [("get_events", "all", lambda: telemetry.get_events(window))],
+    }
+    priorities = {
+        "db_connection_pool": ("health", "metrics", "logs", "events"),
+        "retry_policy": ("events", "logs", "metrics", "health"),
+    }
+    for group in priorities.get(suspected_area, ("health", "logs", "metrics", "events")):
+        if group in DIAGNOSTIC_SCOPES[scope]:
+            yield from groups[group]
+
+
+
+def _call_tool(name: str, fn, notes: list[str], deadline: float, max_attempts: int = 3):
     """Run a tool call with retry + backoff. Returns (result, ok)."""
     last_err = None
     for attempt in range(1, max_attempts + 1):
+        if time.monotonic() >= deadline:
+            notes.append(f"tool {name} skipped or interrupted by the incident deadline")
+            return None, False
         try:
             result = fn()
             if attempt > 1:
@@ -37,17 +95,17 @@ def _call_tool(name: str, fn, notes: list[str], max_attempts: int = 3):
         except ToolError as e:
             last_err = e
             if attempt < max_attempts:
-                time.sleep(0.05 * (2 ** attempt))
+                time.sleep(min(0.05 * (2 ** attempt), max(0, deadline - time.monotonic())))
     notes.append(f"tool {name} failed after {max_attempts} attempts "
                  f"(HTTP {last_err.status}); continuing without it")
     return None, False
 
 
-def _llm_step(client, fn, notes: list[str], step: str):
+def _llm_step(client, fn, notes: list[str], step: str, deadline: float):
     """Run an LLM step; on provider failure, fall back to the stub for that
     step and declare it in the degraded-mode notes."""
     try:
-        return fn(client), client
+        return _provider_step(client, fn, deadline), client
     except LLMError as e:
         notes.append(f"LLM provider {client.name} failed during {step} "
                      f"({e}); fell back to the deterministic stub for {step}")
@@ -56,9 +114,16 @@ def _llm_step(client, fn, notes: list[str], step: str):
 
 
 def run_incident(alert: dict | None = None, *, client=None,
-                 inject: bool = False, failure_point: str | None = None) -> dict:
+                 inject: bool = False, failure_point: str | None = None,
+                 deadline_seconds: float = DEFAULT_DEADLINE_SECONDS) -> dict:
     started = time.monotonic()
+    if not math.isfinite(deadline_seconds) or deadline_seconds <= 0:
+        raise ValueError("deadline_seconds must be positive and finite")
+    deadline = started + deadline_seconds
     alert = dict(alert or BASE_ALERT)
+    scope = alert.get("diagnostic_scope", "full")
+    if not isinstance(scope, str) or scope not in DIAGNOSTIC_SCOPES:
+        raise ValueError("unknown diagnostic scope")
     window = alert.get("window")
     if isinstance(window, list):
         window = tuple(window)
@@ -75,9 +140,10 @@ def run_incident(alert: dict | None = None, *, client=None,
         root.set_attribute("incident.id", SCENARIO_ID)
         root.set_attribute("scenario.id", SCENARIO_ID)
         root.set_attribute("synthetic", True)
+        root.set_attribute("diagnostic.scope", scope)
 
         service = alert.get("service", "payments-api")
-        if service not in KNOWN_SERVICES:
+        if not isinstance(service, str) or service not in KNOWN_SERVICES:
             root.set_attribute("report.claims_shipped", 0)
             return {
                 "incident_id": SCENARIO_ID, "synthetic": True,
@@ -89,8 +155,7 @@ def run_incident(alert: dict | None = None, *, client=None,
                            "suspected_area": "unknown"},
                 "timeline": [], "claims_shipped": [], "claims_rejected": [],
                 "postmortem": ("Insufficient evidence: no telemetry is "
-                               "collected for service "
-                               f"'{service}', so no claims can be verified."),
+                               "collected for the named service."),
                 "degraded_mode": "insufficient evidence for the named service",
                 "usage": vars(usage),
                 "wall_seconds": round(time.monotonic() - started, 3),
@@ -98,37 +163,24 @@ def run_incident(alert: dict | None = None, *, client=None,
 
         with TRACER.start_as_current_span("agent.triage") as span:
             (triage, u), client = _llm_step(
-                client, lambda c: agents.triage(c, alert), notes, "triage")
+                client, lambda c: agents.triage(c, alert), notes, "triage", deadline)
             usage.add(u)
             span.set_attribute("agent.name", "triage")
             span.set_attribute("llm.model", client.model)
 
         tool_outputs: dict = {}
         with TRACER.start_as_current_span("agent.diagnose"):
-            calls = [
-                ("get_health", "payments-api",
-                 lambda: telemetry.get_health("payments-api", window)),
-                ("get_health", "checkout-api",
-                 lambda: telemetry.get_health("checkout-api", window)),
-                ("get_metrics", "all",
-                 lambda: telemetry.get_all_metrics(window)),
-                ("get_logs", "payments-api",
-                 lambda: telemetry.get_logs("payments-api", window=window)),
-                ("get_logs", "checkout-api",
-                 lambda: telemetry.get_logs("checkout-api", window=window)),
-                ("get_events", "all",
-                 lambda: telemetry.get_events(window)),
-            ]
+            calls = _diagnostic_calls(telemetry, service, window, triage["suspected_area"], scope)
             for tool_name, arg, fn in calls:
                 with TRACER.start_as_current_span(f"tool.{tool_name}") as tspan:
                     tspan.set_attribute("tool.name", tool_name)
-                    result, ok = _call_tool(f"{tool_name}({arg})", fn, notes)
+                    result, ok = _call_tool(f"{tool_name}({arg})", fn, notes, deadline)
                     if not ok:
                         continue
                     if tool_name == "get_metrics":
                         for oid, payload in result.items():
                             tool_outputs[oid] = payload
-                            tspan.set_attribute("tool.output_id", oid)
+                        tspan.set_attribute("tool.output_ids", list(result))
                     else:
                         oid, data = result
                         tool_outputs[oid] = data
@@ -137,7 +189,7 @@ def run_incident(alert: dict | None = None, *, client=None,
         with TRACER.start_as_current_span("agent.draft") as span:
             (claims, u), client = _llm_step(
                 client, lambda c: agents.draft(c, alert, tool_outputs),
-                notes, "draft")
+                notes, "draft", deadline)
             usage.add(u)
             span.set_attribute("agent.name", "draft")
             span.set_attribute("llm.model", client.model)
@@ -153,11 +205,8 @@ def run_incident(alert: dict | None = None, *, client=None,
                     "claim_id": r["claim_id"], "reason": r["reason"]})
 
         with TRACER.start_as_current_span("agent.report") as span:
-            timeline = agents.build_timeline(shipped, tool_outputs)
-            (pm, u), client = _llm_step(
-                client, lambda c: agents.postmortem(c, shipped, rejected),
-                notes, "postmortem")
-            usage.add(u)
+            timeline = agents.build_timeline(shipped)
+            pm = agents.postmortem(shipped)
             span.set_attribute("report.claims_shipped", len(shipped))
             root.set_attribute("report.claims_shipped", len(shipped))
 
@@ -167,7 +216,7 @@ def run_incident(alert: dict | None = None, *, client=None,
             "alert": alert, "triage": triage,
             "timeline": timeline,
             "claims_shipped": [{"id": c.id, "text": c.text, "kind": c.kind,
-                                "citations": c.citations} for c in shipped],
+                                "citations": c.citations, "facts": c.facts} for c in shipped],
             "claims_rejected": rejected,
             "postmortem": pm,
             "degraded_mode": "; ".join(notes) if notes else None,

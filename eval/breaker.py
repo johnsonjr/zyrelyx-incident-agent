@@ -113,5 +113,8 @@ def main():
                       "E4": e4["pass"]}, indent=2))
 
 
+    return 0 if e3["pass"] and e4["pass"] else 1
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

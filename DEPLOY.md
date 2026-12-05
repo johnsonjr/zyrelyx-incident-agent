@@ -14,28 +14,28 @@
 ./deploy.sh
 ```
 
-This runs:
+The script deploys the public stub demo with up to two Cloud Run instances.
+It sets `LLM_PROVIDER=stub`. The rate and concurrency limits apply to each
+server process. After deployment, verify `GET /health`, run `POST /run` and
+inspect the corresponding trace through `GET /traces/{id}`. Verify the
+published URL from a fresh session before adding it to Devpost.
 
-```sh
-gcloud run deploy zyrelyx-incident-agent --source . --region us-central1 --platform managed --allow-unauthenticated --min-instances 0 --max-instances 2 --cpu 1 --memory 512Mi --set-env-vars LLM_PROVIDER=stub,LLM_MODEL=claude-haiku-5-5
-```
+## Configure a live provider
 
-Post-deploy smoke check: `curl` the service URL returned by the deploy — expect HTTP 200 and the string `Verified Incident Response`.
+For an authorized live deployment, set `LLM_PROVIDER` to `anthropic` or
+`openrouter` when running `./deploy.sh`. Set `PROVIDER_KEY_SECRET` and
+`RUN_TOKEN_SECRET` to Secret Manager references such as
+`incident-provider-key:1` and `incident-run-token:1`. The script maps the
+first to the provider API key and the second to `RUN_API_TOKEN`. Send
+`Authorization: Bearer <token>` with `POST /run` and confirm the provider,
+model and `degraded_mode` field in the result.
 
-## Flip to the live LLM
+Direct Anthropic defaults to `claude-haiku-5-5`. OpenRouter defaults to
+`anthropic/claude-haiku-4.5`. Set `LLM_MODEL` to override the relevant default.
 
-By default the service runs with `LLM_PROVIDER=stub` (no external calls, no cost).
-
-To use the live model:
-
-1. Provide `ANTHROPIC_API_KEY` — via Secret Manager and `--set-secrets`, or as an env var in your deploy environment. Do not commit the key.
-2. Redeploy with the provider flipped:
-
-```sh
-LLM_PROVIDER=anthropic ./deploy.sh
-```
-
-`LLM_MODEL` defaults to `claude-haiku-5-5`; override it the same way if needed (`LLM_MODEL=<model> LLM_PROVIDER=anthropic ./deploy.sh`).
+Trace reads are public on the demo deployment. Use synthetic alerts and
+telemetry. The default store is process-local. Set `TRACE_DB_PATH` on a
+persistent SQLite-compatible volume if restart retention is required.
 
 ## Judging week option (Dec 8–12)
 

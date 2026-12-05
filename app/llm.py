@@ -10,11 +10,12 @@ only; parsing tolerates markdown code fences.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 class LLMError(Exception):
@@ -34,16 +35,36 @@ class Usage:
 
 
 def parse_json(text: str) -> dict:
-    t = text.strip()
-    t = re.sub(r"^```(?:json)?\s*", "", t)
+    if not isinstance(text, str):
+        raise LLMError("provider content must be a string")
+    t = re.sub(r"^```(?:json)?\s*", "", text.strip())
     t = re.sub(r"\s*```$", "", t)
     try:
-        return json.loads(t)
-    except json.JSONDecodeError:
-        m = re.search(r"\{.*\}", t, re.DOTALL)
-        if not m:
-            raise LLMError(f"no JSON object in LLM reply: {text[:200]!r}")
-        return json.loads(m.group(0))
+        data = json.loads(t)
+    except (ValueError, RecursionError) as e:
+        raise LLMError("invalid JSON in provider reply") from e
+    if not isinstance(data, dict):
+        raise LLMError("provider reply must be a JSON object")
+    return data
+
+
+def _response_body(req: urllib.request.Request, provider: str) -> dict:
+    try:
+        with urllib.request.urlopen(req, timeout=8) as response:
+            body = response.read(1_048_577)
+        if len(body) > 1_048_576:
+            raise LLMError("provider response exceeded size limit")
+        return parse_json(body.decode("utf-8"))
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        raise LLMError(f"{provider} transport failed") from e
+
+
+def _usage(prompt, completion, cost) -> Usage:
+    if (type(prompt) is not int or type(completion) is not int
+            or not 0 <= prompt <= 1_000_000_000 or not 0 <= completion <= 1_000_000_000
+            or type(cost) not in (float, int) or not 0 <= cost <= 1_000_000):
+        raise LLMError("invalid provider usage")
+    return Usage(prompt, completion, float(cost))
 
 
 class LLMClient:
@@ -105,10 +126,6 @@ class StubLLM(LLMClient):
             return dict(_STUB_TRIAGE), Usage()
         if "DRAFT" in system:
             return {"claims": [dict(c) for c in _STUB_CLAIMS]}, Usage()
-        if "POSTMORTEM" in system:
-            return {"postmortem": "Stub postmortem: see timeline. "
-                    "Action items: restore retry backoff, add pool saturation alert, "
-                    "gate deploys on retry-policy diff."}, Usage()
         return {}, Usage()
 
 
@@ -135,16 +152,14 @@ class OpenRouterLLM(LLMClient):
             "https://openrouter.ai/api/v1/chat/completions", data=body,
             headers={"Authorization": f"Bearer {self.key}",
                      "Content-Type": "application/json"})
+        d = _response_body(req, self.name)
         try:
-            with urllib.request.urlopen(req, timeout=120) as r:
-                d = json.loads(r.read())
-        except Exception as e:  # noqa: BLE001 - surfaced as LLMError to caller
-            raise LLMError(f"openrouter call failed: {e}") from e
-        u = d.get("usage") or {}
-        usage = Usage(prompt_tokens=u.get("prompt_tokens", 0),
-                      completion_tokens=u.get("completion_tokens", 0),
-                      cost_usd=float(u.get("cost", 0.0)))
-        return parse_json(d["choices"][0]["message"]["content"]), usage
+            u = d.get("usage") or {}
+            usage = _usage(u.get("prompt_tokens", 0), u.get("completion_tokens", 0),
+                           u.get("cost", 0.0))
+            return parse_json(d["choices"][0]["message"]["content"]), usage
+        except (AttributeError, KeyError, IndexError, TypeError) as e:
+            raise LLMError("invalid OpenRouter response envelope") from e
 
 
 # ---------------------------------------------------------------- anthropic
@@ -173,16 +188,16 @@ class AnthropicLLM(LLMClient):
             "https://api.anthropic.com/v1/messages", data=body,
             headers={"x-api-key": self.key, "anthropic-version": "2023-06-01",
                      "Content-Type": "application/json"})
+        d = _response_body(req, self.name)
         try:
-            with urllib.request.urlopen(req, timeout=120) as r:
-                d = json.loads(r.read())
-        except Exception as e:  # noqa: BLE001
-            raise LLMError(f"anthropic call failed: {e}") from e
-        u = d.get("usage") or {}
-        pin, pout = u.get("input_tokens", 0), u.get("output_tokens", 0)
-        cost = pin / 1e6 * _HAIKU_RATES[0] + pout / 1e6 * _HAIKU_RATES[1]
-        text = "".join(b.get("text", "") for b in d.get("content", []))
-        return parse_json(text), Usage(pin, pout, cost)
+            u = d.get("usage") or {}
+            pin, pout = u.get("input_tokens", 0), u.get("output_tokens", 0)
+            usage = _usage(pin, pout, 0.0)
+            usage.cost_usd = pin / 1e6 * _HAIKU_RATES[0] + pout / 1e6 * _HAIKU_RATES[1]
+            text = "".join(b["text"] for b in d["content"] if b.get("type") == "text")
+            return parse_json(text), usage
+        except (AttributeError, KeyError, IndexError, TypeError) as e:
+            raise LLMError("invalid Anthropic response envelope") from e
 
 
 def get_client(provider: str | None = None) -> LLMClient:
@@ -191,4 +206,6 @@ def get_client(provider: str | None = None) -> LLMClient:
         return OpenRouterLLM()
     if p == "anthropic":
         return AnthropicLLM()
-    return StubLLM()
+    if p == "stub":
+        return StubLLM()
+    raise LLMError(f"unknown LLM provider: {p}")
