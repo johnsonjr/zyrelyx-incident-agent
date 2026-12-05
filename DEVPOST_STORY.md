@@ -1,5 +1,13 @@
 # Verified Incident Response — a verification-first multi-agent on-call copilot
 
+## The catch
+
+Mid-incident, the draft report states, confidently: **"The TLS certificate expired."** It sounds right. It is the kind of line that ends up in postmortems and sends a team chasing certificates for an hour.
+
+It is also false — and in this system it never ships. The verifier checks the claim against the tool evidence and finds exactly one TLS line in the logs: a warning that the certificate *expires in 29 days*. No expiry event exists. The claim is rejected, on the record, with the citation trail showing why — and the report that ships contains only what the evidence supports: a retry storm from a bad deploy saturating the payments database pool.
+
+That rejection is the product. Everything below is how it works.
+
 ## The problem
 
 An incident alert fires at 2 a.m. The first 30 minutes of most incidents are not spent fixing anything — they are spent gathering evidence: pulling logs, checking metrics, confirming which service is actually unhealthy, and reconstructing what happened in what order.
@@ -37,6 +45,12 @@ Most agent demos optimise for fluency: a confident, well-written answer, fast. T
 
 ## Measured results
 
+The adversarial numbers first, because they are the point:
+
+- **Claim injection: 10/10 caught.** Ten planted false claims — the TLS expiry, a database crash that never happened, a traffic surge that was one client's retries, a fabricated citation, a wrong number — were injected into drafts. The verifier rejected all ten.
+- **Failure injection: absorbed.** Downstream tool calls were made to fail mid-run (HTTP 429 and 500). The run retried, completed, and recorded a degraded-mode note stating what was affected.
+- **The gate bites on real output, not just planted claims.** On live runs against the real model, the verifier rejected 1–3 drafted claims in every main scenario — while the citation and citation-support rates of what shipped stayed at 1.0.
+
 Measured with the project's scenario eval suite (the 10-scenario fallback set, run against the current — remediated — build on its live LLM route, Claude Haiku 4.5 via OpenRouter, on Dec 5, 2026), auditing every shipped report. Thresholds were pre-registered before the build's test phase and were not edited afterwards. One scenario (s05, unknown-service handling) fails on a pre-registered expectation mismatch — its root-cause note is published in the repo evidence, and the 0.9 scenario pass rate it produces is reported as measured, at its ≥0.90 threshold. The unknown-service scenario stops before inference.
 
 | Metric | Measured result | Pre-registered threshold |
@@ -50,6 +64,12 @@ Measured with the project's scenario eval suite (the 10-scenario fallback set, r
 Prior measurement, same suite, same day: the pre-remediation build recorded claim-citation rate 1.0, completion rate 1.0, scenario pass rate 0.9, and p95 latency 9.97s on the live route, and identical rates against the deterministic stub provider used in tests (p95 0.1s). After the remediation landed, the suite was re-run live against the remediated build — the table above is that run (full report: `evidence/eval_results_live_remediated.md`); its breaker pass (failure injection absorbed by retry, claim injection caught 10/10) is in `evidence/breaker_results_remediated.md`. Hosted (deployed) behavior is verified when the deployment lands.
 
 The full measured report is published with the submission evidence. Numbers are reported as measured, pass or fail.
+
+## How this entry was built
+
+The first build passed its own evals — and then an independent QA pass (separate agents, plus a Codex audit of the published repo) wrote a defect log against it: wording that outran evidence, a verifier metric that could pass vacuously, a breaker that always exited 0. Those defects were fixed in a remediation pass — stricter citation-support verification, 17 added adversarial and reliability tests — and the whole suite was then **re-measured live** against the remediated build: p95 latency improved from 9.97s to 6.7s, and the failing scenario (s05) still fails, published as-is. The defect log, the QA reports, and both measurement rounds are in the repo, not summarised away.
+
+Total spend for the entire build, all eval runs, and all measurement: **$0.40 of the pre-registered $25 cap**, logged in the project's harness.
 
 ## Built with
 
