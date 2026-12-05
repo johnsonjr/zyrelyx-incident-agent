@@ -17,6 +17,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from . import tracing
 from starlette.concurrency import run_in_threadpool
 
+from .demo import FALSE_CLAIMS, render_demo_page
 from .llm import LLMError, get_client
 from .pipeline import BASE_ALERT, DIAGNOSTIC_SCOPES, run_incident
 
@@ -39,9 +40,17 @@ _HOME = """<!doctype html>
 incident reports cites a tool-output id, and a verifier agent rejects any
 claim the evidence does not support.</p>
 <p>Demo scenario (synthetic telemetry): <b>INC-001-payments-pool</b> —
-"Retry storm drowns the payments DB pool".</p>
+"Retry storm drowns the payments DB pool". The demo below runs the
+deterministic stub pipeline over synthetic telemetry — no live LLM
+inference — and renders the verified report as a page.</p>
 <ul>
-<li><form method="post" action="/run"><button type="submit">Run the scripted incident</button></form></li>
+<li><form method="post" action="/demo/run"><button type="submit">Run the incident</button></form>
+— the scripted incident, end to end: shipped claims beside any the verifier rejected.</li>
+<li><form method="post" action="/demo/inject"><button type="submit">Run the incident — inject a false claim</button></form>
+— the same run with three plausible but false claims added to the draft:
+a wrong root cause, a fabricated citation, and a wrong number. Watch the verifier reject them, with reasons.</li>
+<li><form method="post" action="/run"><button type="submit">POST /run (JSON)</button></form>
+— the machine-readable report for the same scripted incident.</li>
 <li><a href="/traces">/traces</a> — recent incident traces</li>
 <li><a href="/health">/health</a></li>
 </ul>
@@ -102,7 +111,7 @@ async def _read_alert(request: Request) -> dict:
     return alert
 
 
-def _run_guarded(alert: dict, provider: str) -> dict:
+def _run_guarded(alert: dict, provider: str, extra_claims=None) -> dict:
     global _active_runs
     with _RUN_LOCK:
         now = time.monotonic()
@@ -113,12 +122,38 @@ def _run_guarded(alert: dict, provider: str) -> dict:
         _RUN_STARTS.append(now)
         _active_runs += 1
     try:
-        return run_incident(alert, client=get_client(provider))
+        return run_incident(alert, client=get_client(provider),
+                            extra_claims=extra_claims)
     except LLMError as e:
         raise HTTPException(503, "Incident provider unavailable") from e
     finally:
         with _RUN_LOCK:
             _active_runs -= 1
+
+
+def _check_demo_token(request: Request):
+    """The demo always runs the stub, so no provider auth is involved —
+    but if an operator configured a run token, the demo honours it exactly
+    like /run does. Provider modes keep their fail-closed behaviour on
+    /run itself; nothing here weakens it."""
+    token = os.environ.get("RUN_API_TOKEN")
+    if token and not hmac.compare_digest(
+            request.headers.get("authorization", "").encode(), f"Bearer {token}".encode()):
+        raise HTTPException(401, "Valid run token required", headers={"WWW-Authenticate": "Bearer"})
+
+
+@app.post("/demo/run", response_class=HTMLResponse)
+async def demo_run(request: Request):
+    _check_demo_token(request)
+    report = await run_in_threadpool(_run_guarded, BASE_ALERT, "stub")
+    return render_demo_page(report, injected=False)
+
+
+@app.post("/demo/inject", response_class=HTMLResponse)
+async def demo_inject(request: Request):
+    _check_demo_token(request)
+    report = await run_in_threadpool(_run_guarded, BASE_ALERT, "stub", FALSE_CLAIMS)
+    return render_demo_page(report, injected=True)
 
 
 @app.post("/run")
