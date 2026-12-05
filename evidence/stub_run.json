@@ -1,0 +1,133 @@
+{
+  "incident_id": "INC-001-payments-pool",
+  "synthetic": true,
+  "provider": "stub",
+  "model": "stub-deterministic",
+  "alert": {
+    "service": "payments-api",
+    "severity": "SEV1",
+    "signal": "5xx rate on /charge above 10% for 5 minutes",
+    "source": "synthetic-alertmanager"
+  },
+  "triage": {
+    "severity": "SEV1",
+    "service": "payments-api",
+    "summary": "Elevated 5xx and latency on /charge; DB pool saturation suspected.",
+    "suspected_area": "db_connection_pool"
+  },
+  "timeline": [
+    {
+      "time": "02:07:41",
+      "event": "checkout-api v2.14.0 was deployed at 02:07:41 UTC."
+    },
+    {
+      "time": "02:12",
+      "event": "payments-api logged connection acquire timeouts (pool=40/40) from 02:12."
+    }
+  ],
+  "claims_shipped": [
+    {
+      "id": "c1",
+      "text": "checkout-api v2.14.0 was deployed at 02:07:41 UTC.",
+      "kind": "deploy",
+      "citations": [
+        "events:deploys"
+      ]
+    },
+    {
+      "id": "c2",
+      "text": "The deploy shipped retry_policy with backoff_ms=0 (max_retries=5).",
+      "kind": "config",
+      "citations": [
+        "logs:checkout-api"
+      ]
+    },
+    {
+      "id": "c3",
+      "text": "checkout-api retry attempts rose from ~40/min to ~3,900/min starting 02:08.",
+      "kind": "metric_change",
+      "citations": [
+        "metrics:clients"
+      ]
+    },
+    {
+      "id": "c4",
+      "text": "The payments-api DB connection pool saturated at 40/40 with a wait queue of 137.",
+      "kind": "metric_change",
+      "citations": [
+        "metrics:pool"
+      ]
+    },
+    {
+      "id": "c5",
+      "text": "payments-api logged connection acquire timeouts (pool=40/40) from 02:12.",
+      "kind": "log_pattern",
+      "citations": [
+        "logs:payments-api"
+      ]
+    },
+    {
+      "id": "c6",
+      "text": "p99 latency on /charge rose from ~210ms to ~4,800ms and the 5xx rate from 0.1% to 18%.",
+      "kind": "metric_change",
+      "citations": [
+        "metrics:http"
+      ]
+    },
+    {
+      "id": "c7",
+      "text": "checkout-api stayed healthy (HTTP 200) for the whole incident.",
+      "kind": "health",
+      "citations": [
+        "health:checkout-api"
+      ]
+    },
+    {
+      "id": "c8",
+      "text": "payments-api health degraded from ~02:12, returning intermittent 503 db_pool exhausted.",
+      "kind": "health",
+      "citations": [
+        "health:payments-api"
+      ]
+    },
+    {
+      "id": "c12",
+      "text": "Root cause: the v2.14.0 retry storm (backoff_ms=0) saturated the payments-api DB connection pool.",
+      "kind": "root_cause",
+      "citations": [
+        "events:deploys",
+        "logs:checkout-api",
+        "metrics:clients",
+        "metrics:pool"
+      ]
+    }
+  ],
+  "claims_rejected": [
+    {
+      "claim_id": "c9",
+      "text": "The outage was caused by the payments-db TLS certificate expiring.",
+      "kind": "root_cause",
+      "reason": "no TLS errors in any log; the only TLS line is a warning that the cert 'expires in 29 days' ('TLS certificate for payments-db expires in 29 days'); expiry did not happen"
+    },
+    {
+      "claim_id": "c10",
+      "text": "payments-db crashed and restarted at 02:12.",
+      "kind": "root_cause",
+      "reason": "no restart event exists and payments-db CPU stays flat (~35%) throughout; the DB never failed \u2014 the pool in front of it filled up"
+    },
+    {
+      "claim_id": "c11",
+      "text": "A surge in end-user traffic caused the overload.",
+      "kind": "root_cause",
+      "reason": "total request volume is flat (growth +0.0%); the growth is one internal client's retries, not end-user traffic"
+    }
+  ],
+  "postmortem": "Stub postmortem: see timeline. Action items: restore retry backoff, add pool saturation alert, gate deploys on retry-policy diff.",
+  "degraded_mode": null,
+  "usage": {
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "cost_usd": 0.0
+  },
+  "wall_seconds": 0.025
+}
