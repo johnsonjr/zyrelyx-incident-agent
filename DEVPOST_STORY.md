@@ -32,12 +32,12 @@ Most agent demos optimise for fluency: a confident, well-written answer, fast. T
 - **Verification-first, by architecture.** Verification is not a prompt instruction ("please be accurate") and not a human review step after the fact. It is a separate agent with a separate job — checking claim→citation mappings against tool outputs — and the authority to reject claims before anything ships.
 - **Citations are structural, not decorative.** A claim does not get a citation because it sounds finished; it only survives if its citation resolves to a real tool output that supports it. Uncited and unsupported claims are removed by the system itself.
 - **Built so its own reports cannot contain uncited claims.** Fabricating demo results or metrics is a disqualifying offence at this event — and rightly so. This system takes that standard and applies it to itself: its incident reports are constructed so that a claim with no evidence behind it cannot make it into the shipped output. The verifier is the mechanism; the claim→citation map is the audit trail.
-- **Failure is demonstrated, not asserted.** Error handling is shown in the demo by injecting a downstream failure and a rate limit into a live run and letting it recover with a degraded-mode note — evidence a judge can watch and reproduce on the live deployment, rather than a bullet point to take on faith.
-- **Everything is inspectable.** The live deployment, the source code, the OpenTelemetry traces, and the published eval report are all part of the submission. Open the live link and run it yourself.
+- **Failure is demonstrated, not asserted.** Error handling is shown in the demo by injecting a downstream failure and a rate limit into a run and letting it recover with a degraded-mode note — evidence a judge can watch and reproduce on the system itself, rather than a bullet point to take on faith.
+- **Everything is inspectable.** The source code, the OpenTelemetry traces, the published eval report, and the demo video are all part of the submission. Open the live link and run it yourself.
 
 ## Measured results
 
-Measured with the project's scenario eval suite (≥20 scenarios) run against the live deployment, auditing every shipped report. Thresholds were pre-registered before the build's test phase and were not edited afterwards.
+Measured with the project's scenario eval suite (the 10-scenario fallback set, run against the system on its live LLM route), auditing every shipped report. Thresholds were pre-registered before the build's test phase and were not edited afterwards. One scenario (s05, unknown-service handling) fails on a pre-registered expectation mismatch — its root-cause note is published in the repo evidence, and the 0.9 scenario pass rate it produces is reported as measured, at its ≥0.90 threshold.
 
 | Metric | Measured result | Pre-registered threshold |
 |---|---|---|
@@ -54,6 +54,17 @@ The full measured report is published with the submission evidence. Numbers are 
 - **python** — agent orchestration, tool layer, and the verifier
 - **fastapi** — the live service and demo endpoints the agents diagnose
 - **opentelemetry** — a trace span for every agent step, so each run is fully inspectable
+
+## Links
+
+- **Source code:** https://github.com/johnsonjr/zyrelyx-incident-agent
+- **Demo video:** in the repo at `demo/demo-video.mp4` (179s, narrated;
+  recorded against the local system on the live LLM route — see
+  `evidence/RECORDING_NOTES.md` for exactly how it was made and what
+  was adjusted, and the submission's video field for the hosted link)
+- **Live deployment:** pending — the deploy is one command
+  (`deploy.sh`) and lands as soon as the hosting account step
+  completes; this story's live link field is filled at that point.
 
 ## Disclosure
 

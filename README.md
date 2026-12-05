@@ -11,8 +11,18 @@ OpenTelemetry traces for every step.
 The demo scenario is synthetic telemetry (labelled as such everywhere it
 appears): "Retry storm drowns the payments DB pool" — a bad deploy removes
 retry backoff, a connection pool saturates, and a plausible-but-false claim
-("the TLS certificate expired") is planted in the evidence for the verifier to
-catch.
+("the TLS certificate expired") is planted in the telemetry for the verifier
+to catch if it is drafted (the deterministic provider drafts it every time;
+the verifier's catch rate on injected false claims is 10/10 — see
+`evidence/`).
+
+## Links
+
+- **Repo:** https://github.com/johnsonjr/zyrelyx-incident-agent
+- **Demo video:** `demo/demo-video.mp4` (179s, narrated, captioned;
+  production notes in `evidence/RECORDING_NOTES.md`)
+- **Live URL:** pending the Cloud Run deploy (Bolt B3 — `deploy.sh` is
+  one-command ready; blocked on the hosting billing step)
 
 ## Status
 

@@ -1,0 +1,113 @@
+{
+  "incident_id": "INC-001-payments-pool",
+  "synthetic": true,
+  "provider": "openrouter",
+  "model": "anthropic/claude-haiku-4.5",
+  "alert": {
+    "service": "payments-api",
+    "severity": "SEV1",
+    "signal": "5xx rate on /charge above 10% for 5 minutes",
+    "source": "synthetic-alertmanager"
+  },
+  "triage": {
+    "severity": "SEV1",
+    "service": "payments-api",
+    "summary": "5xx error rate exceeded 10% on /charge endpoint for 5 minutes",
+    "suspected_area": "payments-api /charge endpoint - transaction processing"
+  },
+  "timeline": [
+    {
+      "time": "02:07:41",
+      "event": "checkout-api was deployed at 02:07:41 UTC, 1 minute before payments-api pool saturation began"
+    },
+    {
+      "time": "02:12",
+      "event": "Connection acquire timeout errors began at 02:12 UTC with log pattern showing pool exhaustion: 'connection acquire timeout after 5000ms pool=40/40'"
+    }
+  ],
+  "claims_shipped": [
+    {
+      "id": "c1",
+      "text": "payments-api experienced degraded health with database pool exhaustion starting at 02:12 UTC, causing 5xx errors to spike from 0.1% to 18.0%",
+      "kind": "health",
+      "citations": [
+        "health:payments-api"
+      ]
+    },
+    {
+      "id": "c2",
+      "text": "Database connection pool for payments-api became fully saturated at 40/40 connections starting at 02:11 UTC",
+      "kind": "metric_change",
+      "citations": [
+        "metrics:pool"
+      ]
+    },
+    {
+      "id": "c3",
+      "text": "Pool wait queue for payments-api grew from 0 to 142 waiting connections between 02:09 and 02:14 UTC",
+      "kind": "metric_change",
+      "citations": [
+        "metrics:pool"
+      ]
+    },
+    {
+      "id": "c4",
+      "text": "P99 latency for payments-api increased from 210ms to 4800ms between 02:06 and 02:12 UTC",
+      "kind": "metric_change",
+      "citations": [
+        "metrics:http"
+      ]
+    },
+    {
+      "id": "c5",
+      "text": "5xx error rate on payments-api escalated from 0.1% to 18.0% at 02:12 UTC",
+      "kind": "metric_change",
+      "citations": [
+        "metrics:http"
+      ]
+    },
+    {
+      "id": "c6",
+      "text": "Retry attempts on payments-api clients jumped from 42 to 3900 per minute at 02:08 UTC, indicating retry storm behavior",
+      "kind": "metric_change",
+      "citations": [
+        "metrics:clients"
+      ]
+    },
+    {
+      "id": "c7",
+      "text": "Connection acquire timeout errors began at 02:12 UTC with log pattern showing pool exhaustion: 'connection acquire timeout after 5000ms pool=40/40'",
+      "kind": "log_pattern",
+      "citations": [
+        "logs:payments-api"
+      ]
+    },
+    {
+      "id": "c8",
+      "text": "Retry storm and pool saturation led to cascading failures in payments-api",
+      "kind": "root_cause",
+      "citations": [
+        "metrics:pool",
+        "metrics:clients",
+        "logs:payments-api"
+      ]
+    },
+    {
+      "id": "c9",
+      "text": "checkout-api was deployed at 02:07:41 UTC, 1 minute before payments-api pool saturation began",
+      "kind": "deploy",
+      "citations": [
+        "events:deploys"
+      ]
+    }
+  ],
+  "claims_rejected": [],
+  "postmortem": "## Incident Postmortem: Payments-API Database Pool Exhaustion\n\n**Summary**\nPayments-API experienced severe degradation on [DATE] starting at 02:12 UTC, with 5xx error rates spiking from 0.1% to 18.0% and P99 latency reaching 4800ms. The incident was caused by database connection pool exhaustion (40/40 connections saturated) and cascading retry storms, impacting payment transaction processing.\n\n**Root Cause**\nDatabase connection pool saturation triggered by rapid connection queue buildup (142 waiting connections by 02:14 UTC). Checkout-API deployment at 02:07:41 UTC preceded pool saturation by approximately 1 minute, suggesting increased downstream load. Retry storm behavior (42 to 3,900 retries/min at 02:08 UTC) amplified the pool exhaustion, creating cascading failures.\n\n**Impact**\n- Error rate: 0.1% \u2192 18.0% (180x increase)\n- P99 latency: 210ms \u2192 4,800ms\n- Connection pool wait queue: 0 \u2192 142 connections\n- Retry storm: 42 \u2192 3,900 attempts/minute\n- Duration: 02:11-02:12 UTC onwards\n\n**Action Items**\n1. Increase payments-api database connection pool size and implement connection pool monitoring with alerts at 70% and 90% saturation thresholds\n2. Implement exponential backoff with jitter for client retries to prevent retry storms; configure circuit breakers on payments-api\n3. Review checkout-api deployment changes at 02:07:41 UTC for unexpected load pattern increases and establish pre-deployment load testing requirements",
+  "degraded_mode": "tool get_metrics(all) failed 1x and was absorbed by retry (attempt 2 succeeded); tool get_logs(payments-api) failed 1x and was absorbed by retry (attempt 2 succeeded)",
+  "usage": {
+    "prompt_tokens": 8617,
+    "completion_tokens": 1439,
+    "cost_usd": 0.015812
+  },
+  "wall_seconds": 9.501
+}

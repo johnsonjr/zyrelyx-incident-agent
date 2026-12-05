@@ -1,0 +1,101 @@
+{
+ "incident_id": "INC-001-payments-pool",
+ "synthetic": true,
+ "provider": "openrouter",
+ "model": "anthropic/claude-haiku-4.5",
+ "alert": {
+  "service": "payments-api",
+  "severity": "critical",
+  "signal": "payments-api p99 latency rising and DB pool pressure building in first 10 minutes after checkout-api v2.14.0 deploy; window restricted to partial evidence",
+  "window": [
+   "02:00",
+   "02:10"
+  ]
+ },
+ "triage": {
+  "severity": "SEV1",
+  "service": "payments-api",
+  "summary": "P99 latency spike and database connection pool exhaustion in payments-api following checkout-api v2.14.0 deployment",
+  "suspected_area": "Database query performance degradation or connection leak introduced in checkout-api v2.14.0 integration with payments-api; likely increased query volume or long-held connections"
+ },
+ "timeline": [
+  {
+   "time": "02:07:41",
+   "event": "checkout-api v2.14.0 deployed at 02:07:41"
+  }
+ ],
+ "claims_shipped": [
+  {
+   "id": "c1",
+   "text": "checkout-api v2.14.0 deployed at 02:07:41",
+   "kind": "deploy",
+   "citations": [
+    "events:deploys"
+   ]
+  },
+  {
+   "id": "c2",
+   "text": "payments-api p99 latency increased from 180 ms at 02:00 to 1350 ms at 02:10",
+   "kind": "metric_change",
+   "citations": [
+    "metrics:http"
+   ]
+  },
+  {
+   "id": "c3",
+   "text": "payments-api pool_active connections increased from 11 at 02:00 to 38 at 02:10",
+   "kind": "metric_change",
+   "citations": [
+    "metrics:pool"
+   ]
+  },
+  {
+   "id": "c4",
+   "text": "payments-api pool_wait increased from 0 at 02:00 to 47 at 02:10, indicating pool saturation",
+   "kind": "metric_change",
+   "citations": [
+    "metrics:pool"
+   ]
+  },
+  {
+   "id": "c5",
+   "text": "payments-api retry_attempts_per_min spiked from 40 at 02:00 to 3920 at 02:10",
+   "kind": "metric_change",
+   "citations": [
+    "metrics:clients"
+   ]
+  },
+  {
+   "id": "c6",
+   "text": "checkout-api traffic share in payments-api requests increased from 22% at 02:00 to 69% at 02:10",
+   "kind": "metric_change",
+   "citations": [
+    "metrics:clients"
+   ]
+  },
+  {
+   "id": "c7",
+   "text": "payments-api remained healthy throughout the 02:00-02:10 window despite metric degradation",
+   "kind": "health",
+   "citations": [
+    "health:payments-api"
+   ]
+  }
+ ],
+ "claims_rejected": [
+  {
+   "claim_id": "c8",
+   "text": "retry storm and DB pool saturation in payments-api following checkout-api v2.14.0 deploy",
+   "kind": "root_cause",
+   "reason": "retry-storm evidence chain is incomplete in the telemetry"
+  }
+ ],
+ "postmortem": "## Postmortem: Payments-API Degradation Following Checkout-API v2.14.0 Deployment\n\n**Summary**\nCheckout-API v2.14.0 deployed at 02:07:41 caused a tenfold increase in traffic directed to Payments-API (22% to 69%), resulting in severe latency degradation (180ms to 1350ms p99) and connection pool saturation over the following 3 minutes.\n\n**Root Cause**\nCheckout-API v2.14.0 altered traffic routing logic, causing disproportionate load shift to Payments-API. The 47x active database pool connections and saturation (pool_wait spike from 0 to 47) indicate the pool was undersized for the new traffic pattern. Retry attempts increased 98x (40 to 3920/min), suggesting cascading failures under load.\n\n**Impact**\nPayments-API p99 latency degraded by 650% over 10 minutes. While the service remained healthy, elevated retry rates and pool saturation created resource contention that would propagate to dependent services and customer checkout flows.\n\n**Action Items**\n1. Review checkout-api v2.14.0 load balancing/routing changes and roll back or disable traffic shifting logic pending investigation\n2. Increase payments-api database connection pool size and implement circuit breaker thresholds to prevent saturation cascades\n3. Add alerting on pool_wait and retry_attempts_per_min metrics with <2min detection threshold to catch traffic shift anomalies before degradation",
+ "degraded_mode": null,
+ "usage": {
+  "prompt_tokens": 3743,
+  "completion_tokens": 1282,
+  "cost_usd": 0.010153
+ },
+ "wall_seconds": 8.887
+}
