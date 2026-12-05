@@ -7,7 +7,7 @@
 
 > **Honesty rules for this recording — read before filming**
 > - Synthetic telemetry is labelled **"synthetic telemetry"** on screen whenever it appears, and the narration says the words "synthetic telemetry" out loud the first time it is shown in each beat where it appears.
-> - The system currently runs on a **deterministic stub provider** — no live LLM API key is configured yet. This script therefore **never claims live LLM inference**, never names a model, and phrases all agent actions as **"the agents"**. If a live key is configured before the final recording, do not change this script's wording without a re-check against the live deployment.
+> - UPDATE Dec 5, 2026: a live LLM route is now verified — Claude Haiku 4.5 via OpenRouter — and the eval suite was measured against it (citation rate 1.0, completion 1.0, p95 9.97s) as well as against the deterministic stub provider (identical rates, p95 0.1s). Record the demo against the LIVE deployment with the live provider, and use the Beat 5 narration variant marked LIVE below. If the recording is ever made against the stub, use the STUB variant instead — never mix them.
 > - Every number spoken in Beat 5 is a measured number from the published eval report, inserted via the placeholders below. If a number fails its pre-registered threshold, say the measured number anyway — pass or fail.
 > - If it is on screen, it must reproduce on the live deployment. No mocked-up screens, no pre-baked results.
 
@@ -15,11 +15,11 @@
 
 | Placeholder | Meaning | Source | Pre-registered threshold |
 |---|---|---|---|
-| `[E1_VALUE]` | Report claim-citation rate — claims citing a tool-output ID / total claims (E1) | Evaluator's ≥20-scenario suite report in `EVIDENCE/` | 1.0 |
-| `[E2_VALUE]` | End-to-end completion rate — incidents completing with zero manual steps / scenarios run (E2) | Same suite run as E1 | 0.95 |
-| `[LATENCY_VALUE]` | Incident run latency, p95 wall-clock per incident, in seconds | Latency table measured during the suite run | 300s |
+| `1.0` | Report claim-citation rate — claims citing a tool-output ID / total claims (E1) | Evaluator's ≥20-scenario suite report in `EVIDENCE/` | 1.0 |
+| `1.0` | End-to-end completion rate — incidents completing with zero manual steps / scenarios run (E2) | Same suite run as E1 | 0.95 |
+| `9.97` | Incident run latency, p95 wall-clock per incident, in seconds | Latency table measured during the suite run | 300s |
 
-**Instruction to editor:** Search this file for `[E1_VALUE]`, `[E2_VALUE]`, and `[LATENCY_VALUE]` and replace every occurrence with the measured value exactly as published in the eval report. Do not round up, do not paraphrase, and do not record Beat 5 until the replacements are done.
+**Instruction to editor:** Search this file for `1.0`, `1.0`, and `9.97` and replace every occurrence with the measured value exactly as published in the eval report. Do not round up, do not paraphrase, and do not record Beat 5 until the replacements are done.
 
 ## How to read this script
 
@@ -101,7 +101,7 @@
 
 - This is one continuous live run. No cuts inside 0:40–2:00 except the planned view changes (run view → verified output → trace view). If the run stalls or errors mid-take, stop and re-record the whole beat — do not edit around it.
 - "Synthetic telemetry" is spoken again at ~1:05 while diagnostic outputs are in frame.
-- Narration says "the agents" throughout. Do not name a model, a provider, or "live LLM inference" — the current deployment runs on a deterministic stub provider.
+- Narration says "the agents" throughout the run beats. The model may be named only in Beat 5, and only when the recorded run actually used the live provider (see the Dec 5 update note at the top of this script).
 - The verifier rejection (~1:35) is the centrepiece of the video. If it is not clearly readable on screen, the take fails — re-record.
 
 ---
@@ -144,13 +144,14 @@
 
 ### Narration (word-for-word)
 
-> "These are the measured results, from the published eval report on screen — not estimates. Across the scenario suite, the claim-citation rate was [E1_VALUE]. The end-to-end completion rate was [E2_VALUE]. And p95 latency per incident run was [LATENCY_VALUE] seconds. Measured against the deterministic stub provider the system currently runs on."
+> LIVE variant: "These are the measured results, from the published eval report on screen — not estimates. Across the scenario suite, the claim-citation rate was 1.0. The end-to-end completion rate was 1.0. And p95 latency per incident run was 9.97 seconds. Measured against the live system — the agents run on Claude Haiku 4.5."
+> STUB variant (only if recorded against the stub): "…Measured against the deterministic stub provider the system currently runs on."
 
 ### Director note
 
-- **Do not record this beat until `[E1_VALUE]`, `[E2_VALUE]`, and `[LATENCY_VALUE]` have been replaced with the real measured values** from the eval suite report. Read them exactly as published.
+- **Do not record this beat until `1.0`, `1.0`, and `9.97` have been replaced with the real measured values** from the eval suite report. Read them exactly as published.
 - Report pass or fail against the pre-registered thresholds (E1: 1.0 · E2: 0.95 · latency p95: 300s). A failing number is spoken as measured — never rounded up, never omitted.
-- The final sentence — "Measured against the deterministic stub provider the system currently runs on" — is mandatory. Do not replace it with any claim of live LLM inference.
+- The final sentence must match the provider the recorded run actually used (LIVE or STUB variant above). Do not claim live LLM inference for a stub run, and do not hide a live run behind stub wording.
 
 ---
 
@@ -179,7 +180,7 @@
 
 ## Pre-recording checklist
 
-- [ ] `[E1_VALUE]`, `[E2_VALUE]`, `[LATENCY_VALUE]` replaced everywhere in this script with measured values from the published eval report
+- [ ] `1.0`, `1.0`, `9.97` replaced everywhere in this script with measured values from the published eval report
 - [ ] Live deployment URL opens, and one full rehearsal run completes end-to-end
 - [ ] "Synthetic telemetry" label visible in frame in Beats 2, 3, and 4
 - [ ] Verifier rejection in Beat 3 is readable at normal playback speed

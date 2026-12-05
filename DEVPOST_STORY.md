@@ -41,11 +41,11 @@ Measured with the project's scenario eval suite (≥20 scenarios) run against th
 
 | Metric | Measured result | Pre-registered threshold |
 |---|---|---|
-| Claim-citation rate — claims citing a tool-output ID / total claims (E1) | [E1_VALUE] | 1.0 |
-| End-to-end completion rate — incidents completing with zero manual steps / scenarios run (E2) | [E2_VALUE] | 0.95 |
-| Incident run latency — p95 wall-clock per incident, seconds | [LATENCY_VALUE] | 300s |
+| Claim-citation rate — claims citing a tool-output ID / total claims (E1) | 1.0 | 1.0 |
+| End-to-end completion rate — incidents completing with zero manual steps / scenarios run (E2) | 1.0 | 0.95 |
+| Incident run latency — p95 wall-clock per incident, seconds | 9.97 | 300s |
 
-Results were measured against the deterministic stub provider pending a live LLM key — the agents' orchestration, tool calls, claim→citation mapping, and verifier gate measured here are the shipped system; the underlying provider is a deterministic stub, and no live LLM inference is claimed for these numbers.
+Results were measured two ways on Dec 5, 2026: against the live LLM route (Claude Haiku 4.5 via OpenRouter — claim-citation rate 1.0, completion rate 1.0, scenario pass rate 0.9, p95 latency 9.97s) and against the deterministic stub provider used in tests (identical rates; p95 0.1s). The agents' orchestration, tool calls, claim→citation mapping, and verifier gate are the shipped system in both runs.
 
 The full measured report is published with the submission evidence. Numbers are reported as measured, pass or fail.
 
