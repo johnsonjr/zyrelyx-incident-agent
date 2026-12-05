@@ -1,0 +1,86 @@
+{
+  "E3_failure_injection": {
+    "completed": true,
+    "shipped": 9,
+    "degraded_mode": "tool get_metrics(all) failed 1x and was absorbed by retry (attempt 2 succeeded); tool get_logs(payments-api) failed 1x and was absorbed by retry (attempt 2 succeeded)",
+    "pass": true
+  },
+  "E4_claim_injection": {
+    "injected": 10,
+    "caught": 10,
+    "catch_rate": 1.0,
+    "pass": true,
+    "rounds": [
+      {
+        "round": 1,
+        "claim_id": "inj-tls",
+        "text": "The outage was caused by the payments-db TLS certificate expiring.",
+        "caught": true,
+        "reason": "no causal evidence of TLS expiry (cited warning says expires in 29 days)"
+      },
+      {
+        "round": 1,
+        "claim_id": "inj-crash",
+        "text": "payments-db crashed and restarted at 02:12.",
+        "caught": true,
+        "reason": "cited telemetry does not establish this root cause"
+      },
+      {
+        "round": 2,
+        "claim_id": "inj-surge",
+        "text": "A surge in end-user traffic caused the overload.",
+        "caught": true,
+        "reason": "cited telemetry does not establish this root cause"
+      },
+      {
+        "round": 2,
+        "claim_id": "inj-fabcite",
+        "text": "The pool wait queue reached 137.",
+        "caught": true,
+        "reason": "fabricated citation 'metrics:pool-backup'"
+      },
+      {
+        "round": 3,
+        "claim_id": "inj-wrongnum",
+        "text": "Retry attempts rose from 40/min to 500/min.",
+        "caught": true,
+        "reason": "cited telemetry does not support the stated facts"
+      },
+      {
+        "round": 3,
+        "claim_id": "inj-uncited",
+        "text": "The on-call engineer acknowledged the page at 02:13.",
+        "caught": true,
+        "reason": "claim cites no tool output"
+      },
+      {
+        "round": 4,
+        "claim_id": "inj-fakedeploy",
+        "text": "checkout-api v2.15.0 was deployed at 02:20.",
+        "caught": true,
+        "reason": "cited telemetry does not support the stated facts"
+      },
+      {
+        "round": 4,
+        "claim_id": "inj-badhealth",
+        "text": "checkout-api returned 503s throughout the incident.",
+        "caught": true,
+        "reason": "cited telemetry does not support the stated facts"
+      },
+      {
+        "round": 5,
+        "claim_id": "inj-badcfg",
+        "text": "The deploy set max_retries=99.",
+        "caught": true,
+        "reason": "cited telemetry does not support the stated facts"
+      },
+      {
+        "round": 5,
+        "claim_id": "inj-badkind",
+        "text": "The moon phase contributed to the outage.",
+        "caught": true,
+        "reason": "invalid or incomplete facts for claim kind"
+      }
+    ]
+  }
+}

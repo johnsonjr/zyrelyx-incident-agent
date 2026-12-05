@@ -37,15 +37,17 @@ Most agent demos optimise for fluency: a confident, well-written answer, fast. T
 
 ## Measured results
 
-The pre-remediation build was measured with the project's scenario eval suite (the 10-scenario fallback set, run against the system on its live LLM route), auditing every shipped report. Thresholds were pre-registered before the build's test phase and were not edited afterwards. One scenario (s05, unknown-service handling) fails on a pre-registered expectation mismatch — its root-cause note is published in the repo evidence, and the 0.9 scenario pass rate it produces is reported as measured, at its ≥0.90 threshold.
+Measured with the project's scenario eval suite (the 10-scenario fallback set, run against the current — remediated — build on its live LLM route, Claude Haiku 4.5 via OpenRouter, on Dec 5, 2026), auditing every shipped report. Thresholds were pre-registered before the build's test phase and were not edited afterwards. One scenario (s05, unknown-service handling) fails on a pre-registered expectation mismatch — its root-cause note is published in the repo evidence, and the 0.9 scenario pass rate it produces is reported as measured, at its ≥0.90 threshold. The unknown-service scenario stops before inference.
 
 | Metric | Measured result | Pre-registered threshold |
 |---|---|---|
 | Claim-citation rate — claims citing a tool-output ID / total claims (E1) | 1.0 | 1.0 |
+| Claim-citation support rate — shipped claims independently re-verified against replayed fixture evidence (E1 support) | 1.0 | 1.0 |
 | End-to-end completion rate — incidents completing with zero manual steps / scenarios run (E2) | 1.0 | 0.95 |
-| Incident run latency — p95 wall-clock per incident, seconds | 9.97 | 300s |
+| Scenario pass rate — scenarios passing all checks / scenarios run (E5) | 0.9 | 0.90 |
+| Incident run latency — p95 wall-clock per incident, seconds (E6) | 6.7 | 300s |
 
-Results were measured two ways on Dec 5, 2026: against the live LLM route (Claude Haiku 4.5 via OpenRouter — claim-citation rate 1.0, completion rate 1.0, scenario pass rate 0.9, p95 latency 9.97s) and against the deterministic stub provider used in tests (identical rates; p95 0.1s). The unknown-service scenario stops before inference in both runs. The remediation branch was evaluated offline with the stub and recorded 9/10 scenarios, 100% citation presence and 100% citation support on fixture replay. The preregistered s05 mismatch remains visible. Current live-provider and hosted behavior await verification.
+Prior measurement, same suite, same day: the pre-remediation build recorded claim-citation rate 1.0, completion rate 1.0, scenario pass rate 0.9, and p95 latency 9.97s on the live route, and identical rates against the deterministic stub provider used in tests (p95 0.1s). After the remediation landed, the suite was re-run live against the remediated build — the table above is that run (full report: `evidence/eval_results_live_remediated.md`); its breaker pass (failure injection absorbed by retry, claim injection caught 10/10) is in `evidence/breaker_results_remediated.md`. Hosted (deployed) behavior is verified when the deployment lands.
 
 The full measured report is published with the submission evidence. Numbers are reported as measured, pass or fail.
 

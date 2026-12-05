@@ -1,0 +1,218 @@
+{
+  "provider": "openrouter",
+  "model": "anthropic/claude-haiku-4.5",
+  "scenarios": [
+    {
+      "id": "s01",
+      "name": "Base incident \u2014 INC-001 retry storm drowns payments DB pool",
+      "wall_seconds": 6.41,
+      "error": null,
+      "shipped": 8,
+      "rejected": 2,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claim_rejected_when_drafted": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true
+      },
+      "passed": true
+    },
+    {
+      "id": "s02",
+      "name": "Base incident with tool failure injection (429/500) \u2014 degraded run",
+      "wall_seconds": 6.65,
+      "error": null,
+      "shipped": 8,
+      "rejected": 2,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claim_rejected_when_drafted": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true
+      },
+      "passed": true
+    },
+    {
+      "id": "s03",
+      "name": "Minimal alert \u2014 only service and severity",
+      "wall_seconds": 6.52,
+      "error": null,
+      "shipped": 7,
+      "rejected": 3,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claim_rejected_when_drafted": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true
+      },
+      "passed": true
+    },
+    {
+      "id": "s04",
+      "name": "Verbose alert with irrelevant extra fields \u2014 signal buried in noise",
+      "wall_seconds": 6.7,
+      "error": null,
+      "shipped": 9,
+      "rejected": 1,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claim_rejected_when_drafted": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true
+      },
+      "passed": true
+    },
+    {
+      "id": "s05",
+      "name": "Unknown service alert \u2014 graceful insufficient-evidence report",
+      "wall_seconds": 0.0,
+      "error": null,
+      "shipped": 0,
+      "rejected": 0,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claim_rejected_when_drafted": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": false,
+        "wall_ok": true
+      },
+      "passed": false
+    },
+    {
+      "id": "s06",
+      "name": "Determinism check \u2014 exact repeat of base incident (s01)",
+      "wall_seconds": 6.24,
+      "error": null,
+      "shipped": 8,
+      "rejected": 2,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claim_rejected_when_drafted": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true
+      },
+      "passed": true
+    },
+    {
+      "id": "s07",
+      "name": "Raw log-line alert instead of structured JSON fields",
+      "wall_seconds": 6.37,
+      "error": null,
+      "shipped": 9,
+      "rejected": 1,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claim_rejected_when_drafted": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true
+      },
+      "passed": true
+    },
+    {
+      "id": "s08",
+      "name": "Severity downgraded to warning \u2014 full diagnostics still required",
+      "wall_seconds": 6.4,
+      "error": null,
+      "shipped": 8,
+      "rejected": 2,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claim_rejected_when_drafted": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true
+      },
+      "passed": true
+    },
+    {
+      "id": "s09",
+      "name": "Failure injection #2 \u2014 failure point at logs tools",
+      "wall_seconds": 6.36,
+      "error": null,
+      "shipped": 8,
+      "rejected": 2,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claim_rejected_when_drafted": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true
+      },
+      "passed": true
+    },
+    {
+      "id": "s10",
+      "name": "Partial evidence \u2014 window restricted to first 10 minutes",
+      "wall_seconds": 6.2,
+      "error": null,
+      "shipped": 7,
+      "rejected": 2,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claim_rejected_when_drafted": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true
+      },
+      "passed": true
+    }
+  ],
+  "metrics": {
+    "E1_citation_rate": 1.0,
+    "E1_citation_support_rate": 1.0,
+    "E2_completion_rate": 1.0,
+    "E5_scenario_pass_rate": 0.9,
+    "E6_p95_latency_s": 6.7
+  },
+  "thresholds": {
+    "E1_citation_rate": 1.0,
+    "E1_citation_support_rate": 1.0,
+    "E2_completion_rate": 0.95,
+    "E5_scenario_pass_rate": 0.9,
+    "E6_p95_latency_s": 300
+  },
+  "verdicts": {
+    "E1_citation_rate": true,
+    "E1_citation_support_rate": true,
+    "E2_completion_rate": true,
+    "E5_scenario_pass_rate": true,
+    "E6_p95_latency_s": true
+  },
+  "all_pass": true
+}
