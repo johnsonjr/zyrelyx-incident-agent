@@ -115,9 +115,20 @@ def run_suite(provider: str) -> dict:
 
     lat_sorted = sorted(latencies)
     p95 = lat_sorted[min(len(lat_sorted) - 1, math.ceil(0.95 * len(lat_sorted)) - 1)]
+    # Vacuous-truth guard: a suite that ships zero claims has verified
+    # nothing. E1 rates over an empty claim set are not 1.0 — they FAIL.
+    if total_shipped:
+        e1_citation_rate = total_cited / total_shipped
+        e1_support_rate = total_supported / total_shipped
+        vacuous_guard = "PASS"
+    else:
+        e1_citation_rate = 0.0
+        e1_support_rate = 0.0
+        vacuous_guard = ("FAIL: suite shipped 0 claims — "
+                         "E1 rates forced to 0.0 (vacuous-truth guard)")
     metrics = {
-        "E1_citation_rate": (total_cited / total_shipped) if total_shipped else 1.0,
-        "E1_citation_support_rate": (total_supported / total_shipped) if total_shipped else 1.0,
+        "E1_citation_rate": e1_citation_rate,
+        "E1_citation_support_rate": e1_support_rate,
         "E2_completion_rate": completed / len(results),
         "E5_scenario_pass_rate": sum(1 for r in results if r["passed"]) / len(results),
         "E6_p95_latency_s": round(p95, 2),
@@ -130,6 +141,8 @@ def run_suite(provider: str) -> dict:
     return {"provider": provider, "model": client.model,
             "scenarios": results, "metrics": metrics,
             "thresholds": thresholds, "verdicts": verdicts,
+            "claims_total_shipped": total_shipped,
+            "guards": {"E1_vacuous_guard": vacuous_guard},
             "all_pass": all(verdicts.values())}
 
 
@@ -146,6 +159,8 @@ def main():
     for k, v in data["metrics"].items():
         lines.append(f"- {k}: {v} (threshold {data['thresholds'][k]}) — "
                      f"{'PASS' if data['verdicts'][k] else 'FAIL'}")
+    for k, v in data.get("guards", {}).items():
+        lines.append(f"- {k}: {v}")
     lines += ["", "| scenario | shipped | rejected | wall s | result |",
               "|---|---|---|---|---|"]
     for r in data["scenarios"]:
