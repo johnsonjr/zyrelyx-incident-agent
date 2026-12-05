@@ -7,7 +7,7 @@
 
 > **Honesty rules for this recording — read before filming**
 > - Synthetic telemetry is labelled **"synthetic telemetry"** on screen whenever it appears, and the narration says the words "synthetic telemetry" out loud the first time it is shown in each beat where it appears.
-> - The Dec 5 recording and OpenRouter evaluation cover the pre-remediation build. For a new recording, use the actual provider and environment on screen and identify published measurements by build.
+> - The Dec 5 recording covers the pre-remediation build; published OpenRouter evaluations exist for both the pre-remediation and the remediated build. For a new recording, use the actual provider and environment on screen and identify published measurements by build.
 > - Every number spoken in Beat 5 is a measured number from the published eval report, inserted via the placeholders below. If a number fails its pre-registered threshold, say the measured number anyway — pass or fail.
 > - If it is on screen, it must reproduce on the live deployment. No mocked-up screens, no pre-baked results.
 
@@ -17,9 +17,9 @@
 |---|---|---|---|
 | `1.0` | Report claim-citation rate — claims citing a tool-output ID / total claims (E1) | Evaluator's 10-scenario fallback suite report in `EVIDENCE/` | 1.0 |
 | `1.0` | End-to-end completion rate — incidents completing with zero manual steps / scenarios run (E2) | Same suite run as E1 | 0.95 |
-| `9.97` | Incident run latency, p95 wall-clock per incident, in seconds | Latency table measured during the suite run | 300s |
+| `6.7` | Incident run latency, p95 wall-clock per incident, in seconds | Latency table measured during the suite run (remediated build, live route) | 300s |
 
-**Instruction to editor:** Search this file for `1.0`, `1.0`, and `9.97` and replace every occurrence with the measured value exactly as published in the eval report. Do not round up, do not paraphrase, and do not record Beat 5 until the replacements are done.
+**Instruction to editor:** The values above are the remediated build's published measurements. If the suite is re-run, search this file for `1.0`, `1.0`, and `6.7` and replace every occurrence with the measured value exactly as published in the new eval report. Do not round up, do not paraphrase, and do not record Beat 5 until the replacements are done.
 
 ## How to read this script
 
@@ -101,8 +101,9 @@
 
 - This is one continuous live run. No cuts inside 0:40–2:00 except the planned view changes (run view → verified output → trace view). If the run stalls or errors mid-take, stop and re-record the whole beat — do not edit around it.
 - "Synthetic telemetry" is spoken again at ~1:05 while diagnostic outputs are in frame.
-- Narration says "the agents" throughout the run beats. The model may be named only in Beat 5, and only when the recorded run actually used the live provider (see the Dec 5 update note at the top of this script).
+- Narration says "the agents" throughout the run beats. One model-naming rule applies to the whole script: no narration line names a model or claims live LLM inference — the single exception is Beat 5's final sentence, which names the model only when the recorded run actually used the live provider (the LIVE variant). For a stub recording, the STUB variant is read and no model is named anywhere.
 - The verifier rejection (~1:35) is the centrepiece of the video. If it is not clearly readable on screen, the take fails — re-record.
+- The judge-demo surface (branch `feature/judge-demo`) renders this directly: the landing page's "Run the incident — inject a false claim" button runs the incident with three false claims in the draft and renders shipped vs rejected claims side by side, each rejection with the verifier's reason and the evidence it checked. If that build is what is on screen, film this beat on that page.
 
 ---
 
@@ -144,14 +145,15 @@
 
 ### Narration (word-for-word)
 
-> LIVE variant: "These are the measured results, from the published eval report on screen — not estimates. Across the scenario suite, the claim-citation rate was 1.0. The end-to-end completion rate was 1.0. And p95 latency per incident run was 9.97 seconds. Measured against the live system — the agents run on Claude Haiku 4.5."
+> LIVE variant: "These are the measured results, from the published eval report on screen — not estimates. Across the scenario suite, the claim-citation rate was 1.0. The end-to-end completion rate was 1.0. And p95 latency per incident run was 6.7 seconds. Measured against the live system — the agents run on Claude Haiku 4.5."
 > STUB variant (only if recorded against the stub): "…Measured against the deterministic stub provider the system currently runs on."
 
 ### Director note
 
-- **Do not record this beat until `1.0`, `1.0`, and `9.97` have been replaced with the real measured values** from the eval suite report. Read them exactly as published.
+- **Do not record this beat until `1.0`, `1.0`, and `6.7` have been checked against the current published eval report** (and replaced if the suite was re-run). Read them exactly as published.
 - Report pass or fail against the pre-registered thresholds (E1: 1.0 · E2: 0.95 · latency p95: 300s). A failing number is spoken as measured — never rounded up, never omitted.
-- The final sentence must match the provider the recorded run actually used (LIVE or STUB variant above). Do not claim live LLM inference for a stub run, and do not hide a live run behind stub wording.
+- The final sentence must match the provider the recorded run actually used (LIVE or STUB variant above). Do not claim live LLM inference for a stub run, and do not hide a live run behind stub wording. This is the same model-naming rule stated in Beat 3 and the pre-recording checklist — it is the only place a model may be named.
+- Method precision (per the s05 root-cause note in `EVIDENCE/`): the suite ran configured for the live provider, but the unknown-service scenario (s05) returns early with no LLM calls and fails as registered. Do not describe the suite — in narration or in answer to a judge's question — as every scenario exercising live inference.
 
 ---
 
@@ -180,11 +182,11 @@
 
 ## Pre-recording checklist
 
-- [ ] `1.0`, `1.0`, `9.97` replaced everywhere in this script with measured values from the published eval report
+- [ ] `1.0`, `1.0`, `6.7` checked everywhere in this script against the current published eval report (remediated build)
 - [ ] Live deployment URL opens, and one full rehearsal run completes end-to-end
 - [ ] "Synthetic telemetry" label visible in frame in Beats 2, 3, and 4
 - [ ] Verifier rejection in Beat 3 is readable at normal playback speed
 - [ ] Failure injection in Beat 4 completes with a visible degraded-mode note, with zero manual help
 - [ ] Eval report (Beat 5) is the published report, and the three numbers on screen match the narration
-- [ ] Provider and model statements match the recorded run
+- [ ] No narration line names a model or claims live LLM inference — except Beat 5's final sentence (LIVE variant), read only when the recorded run used the live provider; otherwise the STUB variant is read and no model is named anywhere
 - [ ] Total runtime checked at ≤3:00
