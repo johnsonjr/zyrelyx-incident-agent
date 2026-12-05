@@ -33,7 +33,7 @@ Most agent demos optimise for fluency: a confident, well-written answer, fast. T
 - **Citations are structural, not decorative.** A claim does not get a citation because it sounds finished; it only survives if its citation resolves to a real tool output that supports it. Uncited and unsupported claims are removed by the system itself.
 - **Built so its own reports cannot contain uncited claims.** Fabricating demo results or metrics is a disqualifying offence at this event — and rightly so. This system takes that standard and applies it to itself: its incident reports are constructed so that a claim with no evidence behind it cannot make it into the shipped output. The verifier is the mechanism; the claim→citation map is the audit trail.
 - **Failure is demonstrated, not asserted.** Error handling is shown in the demo by injecting a downstream failure and a rate limit into a run and letting it recover with a degraded-mode note — evidence a judge can watch and reproduce on the system itself, rather than a bullet point to take on faith.
-- **Everything is inspectable.** The source code, the OpenTelemetry traces, the published eval report, and the demo video are all part of the submission. Open the live link and run it yourself.
+- **Everything is inspectable.** The source code, the OpenTelemetry traces, the published eval report, and the demo video are all part of the submission — and once the live deployment link lands in this submission, you can run it yourself.
 
 ## Measured results
 
