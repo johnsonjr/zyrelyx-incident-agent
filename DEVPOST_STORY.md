@@ -23,7 +23,7 @@ An alert goes in one end; a verified incident timeline and a postmortem draft co
 
 Every agent step in the run is emitted as an OpenTelemetry span, so the full run — triage, each tool call, drafting, and each verifier decision — can be inspected as a single trace after the fact.
 
-The system is also built to absorb failure, not just the happy path. When a downstream call fails or is rate-limited during a run, the run retries and falls back, completes, and records a degraded-mode note in the output stating what was affected — shown live in the demo video, not just described here.
+The system is also built to absorb failure, not just the happy path. When a downstream tool call fails during a run, the run retries, absorbs the failure, completes, and records a degraded-mode note in the output stating what was affected — shown live in the demo video, not just described here.
 
 ## What makes it different
 

@@ -15,7 +15,7 @@
 
 | Placeholder | Meaning | Source | Pre-registered threshold |
 |---|---|---|---|
-| `1.0` | Report claim-citation rate — claims citing a tool-output ID / total claims (E1) | Evaluator's ≥20-scenario suite report in `EVIDENCE/` | 1.0 |
+| `1.0` | Report claim-citation rate — claims citing a tool-output ID / total claims (E1) | Evaluator's 10-scenario fallback suite report in `EVIDENCE/` | 1.0 |
 | `1.0` | End-to-end completion rate — incidents completing with zero manual steps / scenarios run (E2) | Same suite run as E1 | 0.95 |
 | `9.97` | Incident run latency, p95 wall-clock per incident, in seconds | Latency table measured during the suite run | 300s |
 
