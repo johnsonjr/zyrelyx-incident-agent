@@ -1,0 +1,178 @@
+"""Incident pipeline: alert -> triage -> diagnostic tool calls -> draft ->
+verify -> verified report. Tool calls go through a retry/backoff wrapper
+(Bolt B2): transient HTTP 429/500 failures are absorbed; anything that had
+to be absorbed or fall back is declared in the report's degraded_mode note.
+"""
+from __future__ import annotations
+
+import time
+
+from opentelemetry import trace
+
+from . import agents
+from .llm import LLMError, StubLLM, Usage, get_client
+from .telemetry import SCENARIO_ID, TelemetryService, ToolError
+from .tracing import TRACER
+
+BASE_ALERT = {
+    "service": "payments-api",
+    "severity": "SEV1",
+    "signal": "5xx rate on /charge above 10% for 5 minutes",
+    "source": "synthetic-alertmanager",
+}
+
+KNOWN_SERVICES = {"payments-api", "checkout-api"}
+
+
+def _call_tool(name: str, fn, notes: list[str], max_attempts: int = 3):
+    """Run a tool call with retry + backoff. Returns (result, ok)."""
+    last_err = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            result = fn()
+            if attempt > 1:
+                notes.append(f"tool {name} failed {attempt - 1}x and was "
+                             f"absorbed by retry (attempt {attempt} succeeded)")
+            return result, True
+        except ToolError as e:
+            last_err = e
+            if attempt < max_attempts:
+                time.sleep(0.05 * (2 ** attempt))
+    notes.append(f"tool {name} failed after {max_attempts} attempts "
+                 f"(HTTP {last_err.status}); continuing without it")
+    return None, False
+
+
+def _llm_step(client, fn, notes: list[str], step: str):
+    """Run an LLM step; on provider failure, fall back to the stub for that
+    step and declare it in the degraded-mode notes."""
+    try:
+        return fn(client), client
+    except LLMError as e:
+        notes.append(f"LLM provider {client.name} failed during {step} "
+                     f"({e}); fell back to the deterministic stub for {step}")
+        stub = StubLLM()
+        return fn(stub), stub
+
+
+def run_incident(alert: dict | None = None, *, client=None,
+                 inject: bool = False, failure_point: str | None = None) -> dict:
+    started = time.monotonic()
+    alert = dict(alert or BASE_ALERT)
+    window = alert.get("window")
+    if isinstance(window, list):
+        window = tuple(window)
+    if "raw" in alert:  # raw log-line alert: extract the service if named
+        raw = str(alert["raw"])
+        alert["service"] = next((s for s in KNOWN_SERVICES if s in raw),
+                                 "payments-api")
+    client = client or get_client()
+    usage = Usage()
+    notes: list[str] = []
+    telemetry = TelemetryService(inject=inject, failure_point=failure_point)
+
+    with TRACER.start_as_current_span("incident.run") as root:
+        root.set_attribute("incident.id", SCENARIO_ID)
+        root.set_attribute("scenario.id", SCENARIO_ID)
+        root.set_attribute("synthetic", True)
+
+        service = alert.get("service", "payments-api")
+        if service not in KNOWN_SERVICES:
+            root.set_attribute("report.claims_shipped", 0)
+            return {
+                "incident_id": SCENARIO_ID, "synthetic": True,
+                "provider": client.name, "model": client.model,
+                "alert": alert,
+                "triage": {"severity": alert.get("severity", "SEV3"),
+                           "service": service,
+                           "summary": "Unknown service — no telemetry exists for it.",
+                           "suspected_area": "unknown"},
+                "timeline": [], "claims_shipped": [], "claims_rejected": [],
+                "postmortem": ("Insufficient evidence: no telemetry is "
+                               "collected for service "
+                               f"'{service}', so no claims can be verified."),
+                "degraded_mode": "insufficient evidence for the named service",
+                "usage": vars(usage),
+                "wall_seconds": round(time.monotonic() - started, 3),
+            }
+
+        with TRACER.start_as_current_span("agent.triage") as span:
+            (triage, u), client = _llm_step(
+                client, lambda c: agents.triage(c, alert), notes, "triage")
+            usage.add(u)
+            span.set_attribute("agent.name", "triage")
+            span.set_attribute("llm.model", client.model)
+
+        tool_outputs: dict = {}
+        with TRACER.start_as_current_span("agent.diagnose"):
+            calls = [
+                ("get_health", "payments-api",
+                 lambda: telemetry.get_health("payments-api", window)),
+                ("get_health", "checkout-api",
+                 lambda: telemetry.get_health("checkout-api", window)),
+                ("get_metrics", "all",
+                 lambda: telemetry.get_all_metrics(window)),
+                ("get_logs", "payments-api",
+                 lambda: telemetry.get_logs("payments-api", window=window)),
+                ("get_logs", "checkout-api",
+                 lambda: telemetry.get_logs("checkout-api", window=window)),
+                ("get_events", "all",
+                 lambda: telemetry.get_events(window)),
+            ]
+            for tool_name, arg, fn in calls:
+                with TRACER.start_as_current_span(f"tool.{tool_name}") as tspan:
+                    tspan.set_attribute("tool.name", tool_name)
+                    result, ok = _call_tool(f"{tool_name}({arg})", fn, notes)
+                    if not ok:
+                        continue
+                    if tool_name == "get_metrics":
+                        for oid, payload in result.items():
+                            tool_outputs[oid] = payload
+                            tspan.set_attribute("tool.output_id", oid)
+                    else:
+                        oid, data = result
+                        tool_outputs[oid] = data
+                        tspan.set_attribute("tool.output_id", oid)
+
+        with TRACER.start_as_current_span("agent.draft") as span:
+            (claims, u), client = _llm_step(
+                client, lambda c: agents.draft(c, alert, tool_outputs),
+                notes, "draft")
+            usage.add(u)
+            span.set_attribute("agent.name", "draft")
+            span.set_attribute("llm.model", client.model)
+            span.set_attribute("draft.claims_total", len(claims))
+
+        with TRACER.start_as_current_span("agent.verify") as span:
+            shipped, rejected = agents.verify_all(claims, tool_outputs)
+            span.set_attribute("agent.name", "verify")
+            span.set_attribute("verify.claims_total", len(claims))
+            span.set_attribute("verify.claims_rejected", len(rejected))
+            for r in rejected:
+                span.add_event("claim.rejected", {
+                    "claim_id": r["claim_id"], "reason": r["reason"]})
+
+        with TRACER.start_as_current_span("agent.report") as span:
+            timeline = agents.build_timeline(shipped, tool_outputs)
+            (pm, u), client = _llm_step(
+                client, lambda c: agents.postmortem(c, shipped, rejected),
+                notes, "postmortem")
+            usage.add(u)
+            span.set_attribute("report.claims_shipped", len(shipped))
+            root.set_attribute("report.claims_shipped", len(shipped))
+
+        return {
+            "incident_id": SCENARIO_ID, "synthetic": True,
+            "provider": client.name, "model": client.model,
+            "alert": alert, "triage": triage,
+            "timeline": timeline,
+            "claims_shipped": [{"id": c.id, "text": c.text, "kind": c.kind,
+                                "citations": c.citations} for c in shipped],
+            "claims_rejected": rejected,
+            "postmortem": pm,
+            "degraded_mode": "; ".join(notes) if notes else None,
+            "usage": {"prompt_tokens": usage.prompt_tokens,
+                      "completion_tokens": usage.completion_tokens,
+                      "cost_usd": round(usage.cost_usd, 6)},
+            "wall_seconds": round(time.monotonic() - started, 3),
+        }
