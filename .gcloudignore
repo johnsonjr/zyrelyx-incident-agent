@@ -1,0 +1,10 @@
+.venv
+.git
+__pycache__
+.pytest_cache
+evidence
+tests
+scenarios
+eval
+*.md
+!README.md

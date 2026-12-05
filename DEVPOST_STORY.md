@@ -1,0 +1,60 @@
+# Verified Incident Response — a verification-first multi-agent on-call copilot
+
+## The problem
+
+An incident alert fires at 2 a.m. The first 30 minutes of most incidents are not spent fixing anything — they are spent gathering evidence: pulling logs, checking metrics, confirming which service is actually unhealthy, and reconstructing what happened in what order.
+
+Then someone has to write it up. Under time pressure, that summary is drafted fast, from memory and fragments — and it can contain claims that sound plausible, read confidently, and are not supported by any evidence underneath them. One wrong claim in an incident summary can send the response team in the wrong direction, mislead stakeholders, and quietly become the "official" record in the postmortem.
+
+The core problem is not drafting speed. It is **trust**: a normal incident report gives the reader no way to tell which lines are evidence and which lines are inference, guesswork, or outright fabrication.
+
+Verified Incident Response is built around a simple rule that fixes that: **no claim ships without a citation.**
+
+## How it works
+
+An alert goes in one end; a verified incident timeline and a postmortem draft come out the other — with every claim in between checked against tool evidence before it is allowed to ship.
+
+1. **Alert** — An incident alert fires from the demo service. The demo runs on synthetic telemetry, labelled as synthetic wherever it appears.
+2. **Triage** — The triage agent classifies the alert: severity, affected service, and incident type. That classification scopes everything that follows.
+3. **Diagnostic tool calls** — The diagnostic agents run real tool calls against the service — logs, metrics, and health checks. Every tool call returns evidence with its own tool-output ID. Nothing in the later report is allowed to rest on anything else.
+4. **Draft with claim→citation mapping** — A draft incident report is assembled claim by claim. Each claim is explicitly mapped to the tool-output ID (or IDs) it rests on. A claim with no mapping is not a claim yet — it is a liability, and it is treated that way.
+5. **Verification — unsupported claims are rejected** — A dedicated verifier agent checks every claim in the draft against the cited tool evidence. If the evidence does not support the claim, the verifier rejects it and it is removed before the report ships. This is not a style pass or a second draft — it is a gate, and the gate can say no.
+6. **Verified timeline + postmortem** — What survives verification becomes the output: a verified incident timeline and a postmortem draft in which every shipped claim traces back to a specific piece of tool evidence a reader can inspect.
+
+Every agent step in the run is emitted as an OpenTelemetry span, so the full run — triage, each tool call, drafting, and each verifier decision — can be inspected as a single trace after the fact.
+
+The system is also built to absorb failure, not just the happy path. When a downstream call fails or is rate-limited during a run, the run retries and falls back, completes, and records a degraded-mode note in the output stating what was affected — shown live in the demo video, not just described here.
+
+## What makes it different
+
+Most agent demos optimise for fluency: a confident, well-written answer, fast. This system optimises for the opposite property — **verifiability** — and treats fluency without evidence as a defect.
+
+- **Verification-first, by architecture.** Verification is not a prompt instruction ("please be accurate") and not a human review step after the fact. It is a separate agent with a separate job — checking claim→citation mappings against tool outputs — and the authority to reject claims before anything ships.
+- **Citations are structural, not decorative.** A claim does not get a citation because it sounds finished; it only survives if its citation resolves to a real tool output that supports it. Uncited and unsupported claims are removed by the system itself.
+- **Built so its own reports cannot contain uncited claims.** Fabricating demo results or metrics is a disqualifying offence at this event — and rightly so. This system takes that standard and applies it to itself: its incident reports are constructed so that a claim with no evidence behind it cannot make it into the shipped output. The verifier is the mechanism; the claim→citation map is the audit trail.
+- **Failure is demonstrated, not asserted.** Error handling is shown in the demo by injecting a downstream failure and a rate limit into a live run and letting it recover with a degraded-mode note — evidence a judge can watch and reproduce on the live deployment, rather than a bullet point to take on faith.
+- **Everything is inspectable.** The live deployment, the source code, the OpenTelemetry traces, and the published eval report are all part of the submission. Open the live link and run it yourself.
+
+## Measured results
+
+Measured with the project's scenario eval suite (≥20 scenarios) run against the live deployment, auditing every shipped report. Thresholds were pre-registered before the build's test phase and were not edited afterwards.
+
+| Metric | Measured result | Pre-registered threshold |
+|---|---|---|
+| Claim-citation rate — claims citing a tool-output ID / total claims (E1) | [E1_VALUE] | 1.0 |
+| End-to-end completion rate — incidents completing with zero manual steps / scenarios run (E2) | [E2_VALUE] | 0.95 |
+| Incident run latency — p95 wall-clock per incident, seconds | [LATENCY_VALUE] | 300s |
+
+Results were measured against the deterministic stub provider pending a live LLM key — the agents' orchestration, tool calls, claim→citation mapping, and verifier gate measured here are the shipped system; the underlying provider is a deterministic stub, and no live LLM inference is claimed for these numbers.
+
+The full measured report is published with the submission evidence. Numbers are reported as measured, pass or fail.
+
+## Built with
+
+- **python** — agent orchestration, tool layer, and the verifier
+- **fastapi** — the live service and demo endpoints the agents diagnose
+- **opentelemetry** — a trace span for every agent step, so each run is fully inspectable
+
+## Disclosure
+
+All core code, prompts and agent logic developed during the Dec 1–7, 2026 sprint window; third-party libraries/APIs credited in the repo THIRD_PARTY.md.

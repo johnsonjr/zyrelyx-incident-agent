@@ -1,0 +1,10 @@
+#!/bin/sh
+# Block commits that contain anything that looks like an API key.
+# Install: cp hooks/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+patterns='sk-ant-[A-Za-z0-9_-]{10,}|sk-proj-[A-Za-z0-9_-]{10,}|sk-or-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|(api_key|api-key|secret)["'"'"' ]*[:=]["'"'"' ]*[A-Za-z0-9_-]{20,}'
+if git diff --cached --no-color -U0 -- . | grep -E "$patterns" >/dev/null 2>&1; then
+  echo "pre-commit: possible API key detected in staged changes — commit blocked." >&2
+  echo "Keys belong in environment variables, never in the repo." >&2
+  exit 1
+fi
+exit 0
