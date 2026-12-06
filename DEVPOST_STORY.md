@@ -84,9 +84,11 @@ Total spend for the entire build, all eval runs, and all measurement: **$0.40 of
   recorded against the local system on the live LLM route — see
   `evidence/RECORDING_NOTES.md` for exactly how it was made and what
   was adjusted, and the submission's video field for the hosted link)
-- **Live deployment:** pending — the deploy is one command
-  (`deploy.sh`) and lands as soon as the hosting account step
-  completes; this story's live link field is filled at that point.
+- **Live deployment:** https://zyrelyx-incident-agent-651095413251.us-central1.run.app
+  — the public deployment runs the deterministic pipeline, and the
+  verifier's rejections can be triggered live: submit the incident and
+  watch the false TLS claim get killed against its own citation
+  (verification record: `evidence/DEPLOYMENT.md`).
 
 ## Disclosure
 
