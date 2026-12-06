@@ -41,7 +41,7 @@ Most agent demos optimise for fluency: a confident, well-written answer, fast. T
 - **Citations are structural, not decorative.** A claim does not get a citation because it sounds finished; it only survives if its citation resolves to a real tool output that supports it. Uncited and unsupported claims are removed by the system itself.
 - **Built so its own reports cannot contain uncited claims.** Fabricating demo results or metrics is a disqualifying offence at this event — and rightly so. This system takes that standard and applies it to itself: its incident reports are constructed so that a claim with no evidence behind it cannot make it into the shipped output. The verifier is the mechanism; the claim→citation map is the audit trail.
 - **Failure is demonstrated, not asserted.** Error handling is shown in the demo by injecting a downstream failure and a rate limit into a run and letting it recover with a degraded-mode note — evidence a judge can watch and reproduce on the system itself, rather than a bullet point to take on faith.
-- **Everything is inspectable.** The source code, the OpenTelemetry traces, the published eval report, and the demo video are all part of the submission — and once the live deployment link lands in this submission, you can run it yourself.
+- **Everything is inspectable.** The source code, the OpenTelemetry traces, the published eval report, and the demo video are all part of the submission — and the live deployment is linked in this submission, so you can run it yourself.
 
 ## Measured results
 
@@ -61,7 +61,7 @@ Measured with the project's scenario eval suite (the 10-scenario fallback set, r
 | Scenario pass rate — scenarios passing all checks / scenarios run (E5) | 0.9 | 0.90 |
 | Incident run latency — p95 wall-clock per incident, seconds (E6) | 6.7 | 300s |
 
-Prior measurement, same suite, same day: the pre-remediation build recorded claim-citation rate 1.0, completion rate 1.0, scenario pass rate 0.9, and p95 latency 9.97s on the live route, and identical rates against the deterministic stub provider used in tests (p95 0.1s). After the remediation landed, the suite was re-run live against the remediated build — the table above is that run (full report: `evidence/eval_results_live_remediated.md`); its breaker pass (failure injection absorbed by retry, claim injection caught 10/10) is in `evidence/breaker_results_remediated.md`. Hosted (deployed) behavior is verified when the deployment lands.
+Prior measurement, same suite, same day: the pre-remediation build recorded claim-citation rate 1.0, completion rate 1.0, scenario pass rate 0.9, and p95 latency 9.97s on the live route, and identical rates against the deterministic stub provider used in tests (p95 0.1s). After the remediation landed, the suite was re-run live against the remediated build — the table above is that run (full report: `evidence/eval_results_live_remediated.md`); its breaker pass (failure injection absorbed by retry, claim injection caught 10/10) is in `evidence/breaker_results_remediated.md`. Hosted (deployed) behavior was verified on the live deployment on Dec 5, 2026 (record: `evidence/DEPLOYMENT.md`).
 
 The full measured report is published with the submission evidence. Numbers are reported as measured, pass or fail.
 
