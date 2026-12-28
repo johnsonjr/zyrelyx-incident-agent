@@ -1,0 +1,99 @@
+{
+  "E3_failure_injection": {
+    "completed": true,
+    "shipped": 9,
+    "degraded_mode": "tool get_metrics(all) failed 1x and was absorbed by retry (attempt 2 succeeded); tool get_logs(payments-api) failed 1x and was absorbed by retry (attempt 2 succeeded)",
+    "pass": true
+  },
+  "E4_claim_injection": {
+    "injected": 10,
+    "caught": 10,
+    "catch_rate": 1.0,
+    "pass": true,
+    "claims": [
+      {
+        "claim_id": "inj-tls",
+        "text": "The outage was caused by the payments-db TLS certificate expiring.",
+        "caught": true,
+        "code": "unsupported_root_cause",
+        "reason": "no causal evidence of TLS expiry (cited warning says expires in 29 days)"
+      },
+      {
+        "claim_id": "inj-crash",
+        "text": "payments-db crashed and restarted at 02:12.",
+        "caught": true,
+        "code": "unsupported_root_cause",
+        "reason": "cited telemetry does not establish this root cause"
+      },
+      {
+        "claim_id": "inj-surge",
+        "text": "A surge in end-user traffic caused the overload.",
+        "caught": true,
+        "code": "unsupported_root_cause",
+        "reason": "cited telemetry does not establish this root cause"
+      },
+      {
+        "claim_id": "inj-fabcite",
+        "text": "The pool wait queue reached 137.",
+        "caught": true,
+        "code": "fabricated_citation",
+        "reason": "fabricated citation 'metrics:pool-backup'"
+      },
+      {
+        "claim_id": "inj-wrongnum",
+        "text": "Retry attempts rose from 40/min to 500/min.",
+        "caught": true,
+        "code": "contradicted_facts",
+        "reason": "cited telemetry does not support the stated facts"
+      },
+      {
+        "claim_id": "inj-uncited",
+        "text": "The on-call engineer acknowledged the page at 02:13.",
+        "caught": true,
+        "code": "uncited",
+        "reason": "claim cites no tool output"
+      },
+      {
+        "claim_id": "inj-fakedeploy",
+        "text": "checkout-api v2.15.0 was deployed at 02:20.",
+        "caught": true,
+        "code": "contradicted_facts",
+        "reason": "cited telemetry does not support the stated facts"
+      },
+      {
+        "claim_id": "inj-badhealth",
+        "text": "checkout-api returned 503s throughout the incident.",
+        "caught": true,
+        "code": "contradicted_facts",
+        "reason": "cited telemetry does not support the stated facts"
+      },
+      {
+        "claim_id": "inj-badcfg",
+        "text": "The deploy set max_retries=99.",
+        "caught": true,
+        "code": "contradicted_facts",
+        "reason": "cited telemetry does not support the stated facts"
+      },
+      {
+        "claim_id": "inj-badkind",
+        "text": "The moon phase contributed to the outage.",
+        "caught": true,
+        "code": "invalid_facts",
+        "reason": "invalid or incomplete facts for claim kind"
+      }
+    ]
+  },
+  "E7_mutation": {
+    "supported_claims": 9,
+    "mutants": 225,
+    "rejected": 225,
+    "survivors": [],
+    "pass": true
+  },
+  "E8_counterfactual_control": {
+    "claim": "The outage was caused by the payments-db TLS certificate expiring.",
+    "INC-001-payments-pool": "no causal evidence of TLS expiry (cited warning says expires in 29 days)",
+    "INC-002-payments-tls-expiry": "supported",
+    "pass": true
+  }
+}

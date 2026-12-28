@@ -96,6 +96,8 @@ def run_suite(provider: str) -> dict:
             }
             row.update({"shipped": len(shipped),
                         "rejected": len(report["claims_rejected"]),
+                        "answered_by": report.get("provider"),
+                        "cost_usd": report.get("usage", {}).get("cost_usd", 0.0),
                         "checks": checks,
                         "passed": all(checks.values())})
         else:
@@ -135,6 +137,7 @@ def run_suite(provider: str) -> dict:
             "scenarios": results, "metrics": metrics,
             "thresholds": thresholds, "verdicts": verdicts,
             "claims_total_shipped": total_shipped,
+            "cost_usd": round(sum(r.get("cost_usd", 0.0) for r in results), 6),
             "decoys_drafted": decoys_drafted, "decoys_rejected": decoys_rejected,
             "guards": {"E1_vacuous_guard": vacuous_guard},
             "all_pass": all(verdicts.values())}
@@ -159,6 +162,10 @@ def main():
                  f"rejected: {data['decoys_rejected']}")
     if data["provider"] == "stub":
         lines.append("- Deterministic stub run. These are not live-LLM results.")
+    else:
+        fell_back = [r["id"] for r in data["scenarios"] if r.get("answered_by") == "stub"]
+        lines.append(f"- Provider-reported cost: ${data['cost_usd']}")
+        lines.append(f"- Scenarios that fell back to the stub: {', '.join(fell_back) or 'none'}")
     lines += ["", "| scenario | shipped | rejected | wall s | result |",
               "|---|---|---|---|---|"]
     for r in data["scenarios"]:
