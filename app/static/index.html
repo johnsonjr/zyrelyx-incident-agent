@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verified Incident Response</title>
+<meta name="description" content="An on-call copilot that publishes only the claims its evidence supports.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230b6e4f'/%3E%3Cpath d='M4 8.5l2.7 2.7L12 5.4' fill='none' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Verified Incident Response</h1>
+    <p>Agents draft the incident report. A deterministic verifier publishes only what the evidence supports.</p>
+  </div>
+  <p class="mode" id="mode"></p>
+</header>
+
+<main>
+  <form class="controls" id="controls">
+    <label class="grow">Incident
+      <select id="scenario" name="scenario"></select>
+    </label>
+    <label class="grow">Plant a false claim
+      <select id="plant" name="plant">
+        <option value="">None</option>
+      </select>
+    </label>
+    <label>Diagnostics
+      <select id="scope" name="scope">
+        <option value="adaptive">Adaptive</option>
+        <option value="full">Read everything</option>
+        <option value="health">Health and metrics only</option>
+      </select>
+    </label>
+    <label id="provider-field" hidden>Model
+      <select id="provider" name="provider"></select>
+    </label>
+    <label id="token-field" hidden>Run token
+      <input id="token" type="password" autocomplete="off" spellcheck="false">
+    </label>
+    <button type="submit" id="run">Run incident</button>
+    <details class="editor" id="editor">
+      <summary>Write your own claim</summary>
+      <p id="editor-help">Try to get a false claim past the verifier. Edit the text, facts or citations, then run the incident.</p>
+      <textarea id="claims" rows="9" spellcheck="false" aria-label="Planted claims as JSON" aria-describedby="editor-help"></textarea>
+    </details>
+  </form>
+
+  <p class="error" id="error" role="alert" hidden></p>
+
+  <section id="empty" class="empty">
+    <h2>The draft blames an expired certificate</h2>
+    <p>It sounds right, and the logs do mention that certificate. Run the incident to see what the verifier does with the claim.</p>
+    <dl class="teaser">
+      <dt>Drafted claim</dt>
+      <dd>The outage was caused by the payments-db TLS certificate expiring.</dd>
+      <dt>Log it cites</dt>
+      <dd><code>01:52:00 WARN TLS certificate for payments-db expires in 29 days</code></dd>
+    </dl>
+  </section>
+
+  <div id="result" hidden>
+    <section class="summary" aria-live="polite">
+      <h2 id="headline" tabindex="-1"></h2>
+      <p id="subline"></p>
+      <p class="degraded" id="degraded" hidden></p>
+    </section>
+
+    <section aria-labelledby="claims-title">
+      <h2 id="claims-title">Claims against evidence</h2>
+      <div class="columns">
+        <div class="col-verified">
+          <h3 class="verified-title">Published <span id="verified-count"></span></h3>
+          <p class="note">The wording is rebuilt from checked facts, so unchecked prose never ships.</p>
+          <div id="verified"></div>
+        </div>
+        <div class="col-rejected">
+          <h3 class="rejected-title">Rejected <span id="rejected-count"></span></h3>
+          <p class="note">Each one shows what its own citation says instead.</p>
+          <div id="rejected"></div>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="routing-title">
+      <h2 id="routing-title">What the agents read, and why</h2>
+      <ol class="rounds" id="rounds"></ol>
+    </section>
+
+    <section aria-labelledby="report-title">
+      <h2 id="report-title">Published postmortem</h2>
+      <pre id="postmortem"></pre>
+    </section>
+  </div>
+
+  <section aria-labelledby="trace-title" id="trace-section">
+    <div class="trace-head">
+      <h2 id="trace-title">Trace</h2>
+      <label>Recent runs
+        <select id="traces"></select>
+      </label>
+    </div>
+    <p class="note" id="trace-note"></p>
+    <div class="waterfall" id="waterfall"></div>
+  </section>
+</main>
+
+<footer>
+  <p>All telemetry is synthetic. JSON: <a href="/traces">/traces</a>, <a href="/health">/health</a>, <a href="/demo/catalog">/demo/catalog</a>. API: <a href="/openapi.json">/openapi.json</a>.</p>
+</footer>
+</body>
+</html>

@@ -13,7 +13,6 @@ Two entry points:
 """
 from __future__ import annotations
 
-import copy
 import json
 import math
 import re
@@ -511,7 +510,7 @@ def _nearest_supported(claim: Claim, outputs: dict) -> Claim | None:
 
 def _tls_twin(outputs: dict) -> dict:
     """The same logs with a certificate that did expire before the errors."""
-    logs = copy.deepcopy(outputs["logs:payments-api"])
+    logs = outputs["logs:payments-api"]
     first_error = min((e["ts"] for e in logs if e["level"] == "ERROR"), default=f"{DAY}T02:12:00Z")
     onset = datetime.strptime(first_error, _TS_FORMAT)
 

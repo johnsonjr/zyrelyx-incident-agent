@@ -98,10 +98,10 @@ def postmortem(shipped: list[Claim]) -> str:
     lines = ["Verified findings"]
     lines += [f"- {c.text} [{', '.join(c.citations)}]" for c in shipped]
     if any(c.kind == "root_cause" and c.facts["cause"] == ROOT_CAUSE for c in shipped):
-        lines += ["Suggested actions", "- Restore retry backoff.",
+        lines += ["", "Suggested actions", "- Restore retry backoff.",
                   "- Alert on connection pool saturation.",
                   "- Review retry-policy changes before deployment."]
     if any(c.kind == "root_cause" and c.facts["cause"] == TLS_CAUSE for c in shipped):
-        lines += ["Suggested actions", "- Renew the expired certificate.",
+        lines += ["", "Suggested actions", "- Renew the expired certificate.",
                   "- Alert well before certificate expiry."]
     return "\n".join(lines)
