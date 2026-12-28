@@ -5,7 +5,7 @@ import eval.run_eval as run_eval
 
 def _empty_report(alert):
     return {"claims_shipped": [], "claims_rejected": [],
-            "degraded_mode": None}
+            "verification": [], "degraded_mode": None}
 
 
 def test_zero_shipped_claims_fails_e1(monkeypatch):

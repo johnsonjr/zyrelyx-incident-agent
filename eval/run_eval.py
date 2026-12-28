@@ -1,5 +1,8 @@
-"""B5 eval harness: runs the 10 pre-registered scenarios (fallback scope)
-through the pipeline and measures E1/E2/E5/E6 against EVAL_PLAN thresholds.
+"""Eval harness: runs the 10 registered scenarios through the pipeline and
+measures E1/E2/E5/E6 plus decoy rejection against fixed thresholds.
+
+The stub is deterministic, so every scenario must pass there. Live providers
+keep the pre-registered 0.90 scenario threshold.
 
 Usage: python -m eval.run_eval --provider stub|openrouter --out <dir>
 Writes eval_results.json + eval_results.md into <dir>.
@@ -15,24 +18,8 @@ import time
 from app import agents
 from app.llm import get_client
 from app.pipeline import KNOWN_SERVICES, run_incident
+from app.scenarios import FALSE_CAUSES, alert_for, load_scenarios
 from app.telemetry import TelemetryService
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
-def _alert_for(scn: dict) -> tuple[dict, bool, str | None]:
-    inp = scn["input"]
-    if inp.get("format") == "raw_log":
-        alert = {"raw": inp.get("raw") or inp.get("raw_log") or inp.get("summary", ""),
-                 "severity": inp.get("severity", "critical")}
-    else:
-        alert = {"service": inp.get("service", "payments-api"),
-                 "severity": inp.get("severity", "critical"),
-                 "signal": inp.get("summary", "")}
-    if inp.get("window") == "first_10_minutes":
-        alert["window"] = ["02:00", "02:10"]
-    return alert, bool(scn.get("inject_failures")), inp.get("failure_point")
-
 
 def _fixture_evidence(window) -> dict:
     """Replay the scenario fixture independently of the pipeline's call plan."""
@@ -63,14 +50,10 @@ def run_suite(provider: str) -> dict:
     latencies = []
     total_shipped = total_cited = total_supported = 0
     completed = 0
-    scenario_files = sorted(
-        f for f in os.listdir(os.path.join(ROOT, "scenarios"))
-        if f.endswith(".json"))
-    for fname in scenario_files:
-        with open(os.path.join(ROOT, "scenarios", fname)) as f:
-            scn = json.load(f)
+    decoys_drafted = decoys_rejected = 0
+    for scn in load_scenarios():
         exp = scn["expectations"]
-        alert, inject, fp = _alert_for(scn)
+        alert, inject, fp = alert_for(scn)
         t0 = time.monotonic()
         error = None
         try:
@@ -91,18 +74,24 @@ def run_suite(provider: str) -> dict:
             total_cited += sum(1 for c in shipped if c["citations"])
             supported = _count_supported(shipped, _fixture_evidence(alert.get("window")))
             total_supported += supported
+            decoys = [v for v in report["verification"] if v["kind"] == "root_cause"
+                      and v["facts"].get("cause") in FALSE_CAUSES]
+            decoys_drafted += len(decoys)
+            decoys_rejected += sum(v["verdict"] == "rejected" for v in decoys)
+            note = report["degraded_mode"]
             checks = {
                 "completed": True,
                 "citation_rate_ok": all(c["citations"] for c in shipped),
                 "citation_support_ok": supported == len(shipped),
                 "false_claims_not_shipped": all(
                     s.lower() not in shipped_texts for s in exp["must_reject_claims"]),
+                "false_causes_rejected": all(v["verdict"] == "rejected" for v in decoys),
                 "false_claim_rejected_when_drafted": all(
                     (s.lower() in rejected_texts) or (s.lower() not in shipped_texts)
                     for s in exp["must_reject_claims"]),
                 "shipped_min_ok": len(shipped) >= exp["must_ship_claims_min"],
-                "degraded_note_ok": (report["degraded_mode"] is not None)
-                                    == bool(exp["degraded_note_expected"]),
+                "degraded_note_ok": (note is not None) == bool(exp["degraded_note_expected"])
+                                    and exp.get("degraded_note_contains", "") in (note or ""),
                 "wall_ok": wall <= exp["max_wall_seconds"],
             }
             row.update({"shipped": len(shipped),
@@ -130,18 +119,23 @@ def run_suite(provider: str) -> dict:
         "E1_citation_rate": e1_citation_rate,
         "E1_citation_support_rate": e1_support_rate,
         "E2_completion_rate": completed / len(results),
+        "E4_decoy_rejection_rate": decoys_rejected / decoys_drafted if decoys_drafted else 0.0,
         "E5_scenario_pass_rate": sum(1 for r in results if r["passed"]) / len(results),
         "E6_p95_latency_s": round(p95, 2),
     }
     thresholds = {"E1_citation_rate": 1.0, "E1_citation_support_rate": 1.0,
                   "E2_completion_rate": 0.95,
-                  "E5_scenario_pass_rate": 0.90, "E6_p95_latency_s": 300}
+                  "E4_decoy_rejection_rate": 1.0,
+                  "E5_scenario_pass_rate": 1.0 if provider == "stub" else 0.90, "E6_p95_latency_s": 300}
     verdicts = {k: (metrics[k] <= v if k.startswith("E6") else metrics[k] >= v)
                 for k, v in thresholds.items()}
+    if not decoys_drafted and provider != "stub":
+        verdicts["E4_decoy_rejection_rate"] = True  # a live model may draft no false cause
     return {"provider": provider, "model": client.model,
             "scenarios": results, "metrics": metrics,
             "thresholds": thresholds, "verdicts": verdicts,
             "claims_total_shipped": total_shipped,
+            "decoys_drafted": decoys_drafted, "decoys_rejected": decoys_rejected,
             "guards": {"E1_vacuous_guard": vacuous_guard},
             "all_pass": all(verdicts.values())}
 
@@ -161,6 +155,10 @@ def main():
                      f"{'PASS' if data['verdicts'][k] else 'FAIL'}")
     for k, v in data.get("guards", {}).items():
         lines.append(f"- {k}: {v}")
+    lines.append(f"- False root causes drafted: {data['decoys_drafted']}, "
+                 f"rejected: {data['decoys_rejected']}")
+    if data["provider"] == "stub":
+        lines.append("- Deterministic stub run. These are not live-LLM results.")
     lines += ["", "| scenario | shipped | rejected | wall s | result |",
               "|---|---|---|---|---|"]
     for r in data["scenarios"]:
@@ -170,8 +168,6 @@ def main():
         f.write("\n".join(lines) + "\n")
     print(json.dumps(data["metrics"], indent=2))
     print("ALL PASS" if data["all_pass"] else "SOME FAILED")
-
-
     return 0 if data["all_pass"] else 1
 
 
