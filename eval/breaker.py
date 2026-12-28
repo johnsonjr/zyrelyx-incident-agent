@@ -18,7 +18,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from dataclasses import replace
+
+if not __package__:  # run as a file, where only eval/ is on the import path
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    import eval  # noqa: F401  (sets the in-memory trace default)
 
 from app import agents
 from app.agents import Claim

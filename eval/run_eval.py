@@ -13,7 +13,12 @@ import argparse
 import json
 import math
 import os
+import sys
 import time
+
+if not __package__:  # run as a file, where only eval/ is on the import path
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    import eval  # noqa: F401  (sets the in-memory trace default)
 
 from app import agents
 from app.llm import get_client

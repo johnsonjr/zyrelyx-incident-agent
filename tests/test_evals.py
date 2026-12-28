@@ -1,5 +1,7 @@
 """Evaluators must pass today, and must exit nonzero when something breaks."""
 import json
+import os
+import subprocess
 import sys
 
 import pytest
@@ -28,6 +30,15 @@ def test_breaker_passes(monkeypatch, tmp_path):
     data = json.loads((tmp_path / "breaker_results.json").read_text())
     assert data["E4_claim_injection"]["caught"] == 10
     assert data["E7_mutation"]["rejected"] == data["E7_mutation"]["mutants"] > 200
+
+
+@pytest.mark.parametrize("script", ["run_eval.py", "breaker.py"])
+def test_evaluators_also_run_as_files(script, tmp_path):
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    path = os.path.join(os.path.dirname(run_eval.__file__), script)
+    done = subprocess.run([sys.executable, path, "--out", str(tmp_path)], cwd=tmp_path,
+                          env=env, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
 
 
 def test_one_failing_stub_scenario_fails_the_suite(monkeypatch, tmp_path):
