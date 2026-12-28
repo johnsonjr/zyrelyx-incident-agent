@@ -122,6 +122,7 @@ REJECTION_CODES = frozenset({
     "insufficient_evidence", "unsupported_facts", "unsupported_root_cause",
 })
 _MAX_TEXT, _MAX_CITATIONS, _MAX_CITATION_LENGTH = 1000, 8, 80
+_MAX_FACTS = 8
 
 
 class Rejection(NamedTuple):
@@ -190,6 +191,14 @@ def _metric_values(points: list[dict]) -> tuple[float, float] | None:
     return sum(baseline) / len(baseline), max(later)
 
 
+def metric_agreement(facts: dict, baseline: float, peak: float) -> tuple[bool, bool, bool]:
+    """Whether the claimed start, end and direction agree with the telemetry."""
+    return (math.isclose(baseline, facts["from"], rel_tol=0.25),
+            math.isclose(peak, facts["to"], rel_tol=0.13),
+            (peak > baseline) == (facts["to"] > facts["from"])
+            and (peak < baseline) == (facts["to"] < facts["from"]))
+
+
 def _required_sources(kind: str, facts: dict) -> set[str]:
     if kind == "deploy":
         return {"events:deploys"}
@@ -207,6 +216,21 @@ def _required_sources(kind: str, facts: dict) -> set[str]:
     }.get(facts["cause"], set())
 
 
+def retry_storm_chain(cited: dict) -> tuple[list[str], list[str], str | None, str | None]:
+    """Timestamps of the four links: deploys, backoff_ms=0 log lines, first
+    minute with retries above 1,000, first minute with the pool at 40."""
+    deploys = [event["ts"] for event in cited["events:deploys"]
+               if _deploy_matches(event, "checkout-api", "v2.14.0")]
+    settings = [line["ts"] for line in cited["logs:checkout-api"]
+                if line["service"] == "checkout-api"
+                and {"retry_policy", "backoff_ms=0"} <= set(line["msg"].split())]
+    retries = cited["metrics:clients"]["series"].get("retry_attempts_per_min", [])
+    pool = cited["metrics:pool"]["series"].get("pool_active", [])
+    return (deploys, settings,
+            min((p["ts"] for p in retries if p["value"] > 1000), default=None),
+            min((p["ts"] for p in pool if p["value"] >= 40), default=None))
+
+
 def _root_cause(cause: str, cited: dict) -> tuple[str | None, Rejection | None]:
     if cause == "tls_expiry":
         future_expiry = any("expires in 29 days" in line["msg"]
@@ -219,15 +243,9 @@ def _root_cause(cause: str, cited: dict) -> tuple[str | None, Rejection | None]:
         return None, Rejection("unsupported_root_cause",
                                "cited telemetry does not establish this root cause")
 
-    deploys = [event["ts"] for event in cited["events:deploys"]
-               if _deploy_matches(event, "checkout-api", "v2.14.0")]
-    settings = [line["ts"] for line in cited["logs:checkout-api"]
-                if line["service"] == "checkout-api"
-                and {"retry_policy", "backoff_ms=0"} <= set(line["msg"].split())]
+    deploys, settings, first_retry, first_full = retry_storm_chain(cited)
     retries = cited["metrics:clients"]["series"].get("retry_attempts_per_min", [])
     pool = cited["metrics:pool"]["series"].get("pool_active", [])
-    first_retry = min((p["ts"] for p in retries if p["value"] > 1000), default=None)
-    first_full = min((p["ts"] for p in pool if p["value"] >= 40), default=None)
     retry_baseline = any(p["ts"][11:16] < "02:08" and p["value"] <= 1000 for p in retries)
     pool_baseline = any(p["ts"][11:16] < "02:08" and p["value"] < 40 for p in pool)
     if (retry_baseline and pool_baseline and first_retry and first_full
@@ -282,10 +300,7 @@ def _match_evidence(kind: str, facts: dict, cited: dict) -> tuple[str | None, Re
             return None, Rejection("insufficient_evidence",
                                    "metric requires both baseline and incident samples")
         baseline, peak = values
-        if (math.isclose(baseline, facts["from"], rel_tol=0.25)
-                and math.isclose(peak, facts["to"], rel_tol=0.13)
-                and (peak > baseline) == (facts["to"] > facts["from"])
-                and (peak < baseline) == (facts["to"] < facts["from"])):
+        if all(metric_agreement(facts, baseline, peak)):
             return (f"{evidence['service']} {metric}: baseline average {baseline:.4g}, "
                     f"incident peak {peak:.4g}."), None
     elif kind == "log_pattern":
@@ -312,17 +327,36 @@ def verify_claim(claim: Claim, tool_outputs: dict) -> str | None:
     return rejection.reason if rejection else None
 
 
+def _clean(value, limit: int) -> str:
+    return value[:limit].encode("utf-8", "replace").decode() if isinstance(value, str) else ""
+
+
+def _clean_facts(facts) -> dict:
+    """Facts reduced to a few short strings and ordinary numbers. Anything else
+    is replaced by a description of what it was."""
+    if not isinstance(facts, dict):
+        return {}
+    cleaned = {}
+    for key, value in list(facts.items())[:_MAX_FACTS]:
+        if isinstance(value, str):
+            value = _clean(value, 160)
+        elif type(value) in (int, float):
+            if not abs(value) <= 1e15:  # also true for NaN
+                value = "(number out of range)"
+        elif value is not None and type(value) is not bool:
+            value = f"({type(value).__name__})"
+        cleaned[_clean(key, 80) or f"({type(key).__name__})"] = value
+    return cleaned
+
+
 def _rejected_record(claim: Claim, rejection: Rejection) -> dict:
     """Bounded, JSON-safe record of a rejected claim. Its fields are untrusted
     and may have any type; the reason says what was wrong with them."""
-    def clean(value, limit: int) -> str:
-        return value[:limit].encode("utf-8", "replace").decode() if isinstance(value, str) else ""
-
     citations = claim.citations if isinstance(claim.citations, list) else []
-    return {"claim_id": claim.id, "text": clean(claim.text, _MAX_TEXT),
-            "kind": clean(claim.kind, 80),
+    return {"claim_id": claim.id, "text": _clean(claim.text, _MAX_TEXT),
+            "kind": _clean(claim.kind, 80), "facts": _clean_facts(claim.facts),
             "reason_code": rejection.code, "reason": rejection.reason,
-            "citations": [clean(cid, _MAX_CITATION_LENGTH)
+            "citations": [_clean(cid, _MAX_CITATION_LENGTH)
                           for cid in citations[:_MAX_CITATIONS] if isinstance(cid, str)]}
 
 

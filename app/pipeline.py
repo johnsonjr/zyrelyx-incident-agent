@@ -136,17 +136,29 @@ def run_incident(alert: dict | None = None, *, client=None,
     usage = Usage()
     notes: list[str] = []
     telemetry = TelemetryService(inject=inject, failure_point=failure_point)
+    stages: list[dict] = []
+
+    def record(stage: str, stage_started: float, **counts):
+        stages.append({"name": stage, "status": "done",
+                       "duration_ms": round((time.perf_counter() - stage_started) * 1000, 3), **counts})
 
     with TRACER.start_as_current_span("incident.run") as root:
         root.set_attribute("incident.id", SCENARIO_ID)
         root.set_attribute("scenario.id", SCENARIO_ID)
         root.set_attribute("synthetic", True)
         root.set_attribute("diagnostic.scope", scope)
+        trace_id = format(root.get_span_context().trace_id, "032x")
 
         service = alert.get("service", "payments-api")
         if not isinstance(service, str) or service not in KNOWN_SERVICES:
             root.set_attribute("report.claims_shipped", 0)
+            for skipped in ("triage", "collect", "draft"):
+                stages.append({"name": skipped, "status": "skipped", "duration_ms": 0.0})
+            tick = time.perf_counter()
             _, rejected = agents.verify_all(extra_claims or [], {})
+            record("verify", tick, accepted=0, rejected=len(rejected))
+            record("report", time.perf_counter(), shipped=0)
+            note = "insufficient evidence for the named service"
             return {
                 "incident_id": SCENARIO_ID, "synthetic": True,
                 "provider": client.name, "model": client.model,
@@ -159,11 +171,13 @@ def run_incident(alert: dict | None = None, *, client=None,
                 "claims_injected": len(rejected), "tool_outputs": {},
                 "postmortem": ("Insufficient evidence: no telemetry is "
                                "collected for the named service."),
-                "degraded_mode": "insufficient evidence for the named service",
+                "degraded_mode": note, "degraded_notes": [note],
+                "trace_id": trace_id, "stages": stages,
                 "usage": vars(usage),
                 "wall_seconds": round(time.monotonic() - started, 3),
             }
 
+        tick = time.perf_counter()
         with TRACER.start_as_current_span("agent.triage") as span:
             (triage, u), client = _llm_step(
                 client, lambda c: agents.triage(c, alert), notes, "triage", deadline)
@@ -171,10 +185,14 @@ def run_incident(alert: dict | None = None, *, client=None,
             span.set_attribute("agent.name", "triage")
             span.set_attribute("llm.model", client.model)
 
+        record("triage", tick)
+
         tool_outputs: dict = {}
+        tick, tool_calls = time.perf_counter(), 0
         with TRACER.start_as_current_span("agent.diagnose"):
             calls = _diagnostic_calls(telemetry, service, window, triage["suspected_area"], scope)
             for tool_name, arg, fn in calls:
+                tool_calls += 1
                 with TRACER.start_as_current_span(f"tool.{tool_name}") as tspan:
                     tspan.set_attribute("tool.name", tool_name)
                     result, ok = _call_tool(f"{tool_name}({arg})", fn, notes, deadline)
@@ -189,6 +207,9 @@ def run_incident(alert: dict | None = None, *, client=None,
                         tool_outputs[oid] = data
                         tspan.set_attribute("tool.output_id", oid)
 
+        record("collect", tick, tool_calls=tool_calls, outputs=len(tool_outputs))
+
+        tick = time.perf_counter()
         with TRACER.start_as_current_span("agent.draft") as span:
             (claims, u), client = _llm_step(
                 client, lambda c: agents.draft(c, alert, tool_outputs),
@@ -201,6 +222,10 @@ def run_incident(alert: dict | None = None, *, client=None,
             span.set_attribute("llm.model", client.model)
             span.set_attribute("draft.claims_total", len(claims))
 
+        injected = len(extra_claims) if extra_claims else 0
+        record("draft", tick, drafted=len(claims) - injected, injected=injected)
+
+        tick = time.perf_counter()
         with TRACER.start_as_current_span("agent.verify") as span:
             shipped, rejected = agents.verify_all(claims, tool_outputs)
             span.set_attribute("agent.name", "verify")
@@ -211,11 +236,15 @@ def run_incident(alert: dict | None = None, *, client=None,
                     "claim_id": r["claim_id"], "reason_code": r["reason_code"],
                     "reason": r["reason"]})
 
+        record("verify", tick, accepted=len(shipped), rejected=len(rejected))
+
+        tick = time.perf_counter()
         with TRACER.start_as_current_span("agent.report") as span:
             timeline = agents.build_timeline(shipped)
             pm = agents.postmortem(shipped)
             span.set_attribute("report.claims_shipped", len(shipped))
             root.set_attribute("report.claims_shipped", len(shipped))
+        record("report", tick, shipped=len(shipped))
 
         return {
             "incident_id": SCENARIO_ID, "synthetic": True,
@@ -225,10 +254,11 @@ def run_incident(alert: dict | None = None, *, client=None,
             "claims_shipped": [{"id": c.id, "text": c.text, "kind": c.kind,
                                 "citations": c.citations, "facts": c.facts} for c in shipped],
             "claims_rejected": rejected,
-            "claims_injected": len(extra_claims) if extra_claims else 0,
+            "claims_injected": injected,
             "tool_outputs": tool_outputs,
             "postmortem": pm,
-            "degraded_mode": "; ".join(notes) if notes else None,
+            "degraded_mode": "; ".join(notes) if notes else None, "degraded_notes": notes,
+            "trace_id": trace_id, "stages": stages,
             "usage": {"prompt_tokens": usage.prompt_tokens,
                       "completion_tokens": usage.completion_tokens,
                       "cost_usd": round(usage.cost_usd, 6)},

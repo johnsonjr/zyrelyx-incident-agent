@@ -98,3 +98,17 @@ def test_unknown_service_rejects_injected_claims_on_the_record():
     assert result["tool_outputs"] == {}
     assert result["claims_injected"] == 1
     assert result["claims_rejected"][0]["reason_code"] == "unknown_evidence"
+
+
+def test_rejected_facts_are_bounded_and_json_safe():
+    facts = {"metric": "x" * 500, "from": float("nan"), "to": 10 ** 400, "nested": {"a": [1]},
+             7: None, "flag": True, "bad\ud800": "\ud800", "ok": 3.5, "ninth": 1}
+    record = _reject(Claim("x", "Pool.", "metric_change", ["metrics:pool"], facts))
+    assert record["facts"] == {
+        "metric": "x" * 160, "from": "(number out of range)", "to": "(number out of range)",
+        "nested": "(dict)", "(int)": None, "flag": True, "bad?": "?", "ok": 3.5}
+
+
+@pytest.mark.parametrize("facts", [None, [], "metric=pool_active"])
+def test_facts_that_are_not_an_object_are_recorded_as_empty(facts):
+    assert _reject(Claim("x", "Pool.", "metric_change", ["metrics:pool"], facts))["facts"] == {}
