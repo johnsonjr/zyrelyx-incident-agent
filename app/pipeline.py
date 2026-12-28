@@ -11,6 +11,7 @@ from concurrent.futures import Future, TimeoutError
 from threading import BoundedSemaphore, Thread
 
 from opentelemetry import trace
+from opentelemetry.context import Context
 
 from . import agents, routing
 from .llm import LLMError, StubLLM, Usage, get_client
@@ -172,7 +173,8 @@ def run_incident(alert: dict | None = None, *, client=None,
     usage = Usage()
     notes: list[str] = []
 
-    with TRACER.start_as_current_span(ROOT_SPAN) as root:
+    # An empty context makes each incident its own trace, not a child of the request.
+    with TRACER.start_as_current_span(ROOT_SPAN, context=Context()) as root:
         root.set_attribute("incident.id", incident)
         root.set_attribute("scenario.id", incident)
         root.set_attribute("synthetic", True)

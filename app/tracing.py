@@ -19,6 +19,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, Sp
 
 from . import settings
 
+TRACER_NAME = "zyrelyx-incident-agent"
 ROOT_SPAN = "incident.run"
 _MAX_TRACES = 50
 _LOG = logging.getLogger(__name__)
@@ -55,6 +56,10 @@ class TraceStore(SpanExporter):
     def export(self, spans) -> SpanExportResult:
         with self.lock:
             for s in spans:
+                # FastAPI emits a span per HTTP request through the same
+                # provider. Storing those would push incident spans out.
+                if s.instrumentation_scope.name != TRACER_NAME:
+                    continue
                 tid = format(s.context.trace_id, "032x")
                 self.traces.setdefault(tid, []).append({
                     "name": s.name,
@@ -120,7 +125,7 @@ STORE = TraceStore(settings.trace_db_path())
 _provider = TracerProvider()
 _provider.add_span_processor(SimpleSpanProcessor(STORE))
 trace.set_tracer_provider(_provider)
-TRACER = trace.get_tracer("zyrelyx-incident-agent")
+TRACER = trace.get_tracer(TRACER_NAME)
 
 
 def list_traces() -> list[dict]:
