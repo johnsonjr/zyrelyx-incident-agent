@@ -19,6 +19,21 @@ provider proposes this false cause so the rejection is visible during a run.
 - **Live URL:** pending an authorized and verified Cloud Run deployment.
 - **Remediation status:** see [the QA checkpoint](.qa/CHECKPOINT.md).
 
+## Judge workspace
+
+Open `/`, choose an incident, and add false claims: three built in, or one you
+write yourself. The results page shows:
+
+- each claim's claimed values beside the observed ones, with the reason for
+  every rejection
+- the exact lines of captured evidence that decided it
+- each pipeline stage, with its timing and counts from that run
+
+Workspace and `/demo/*` runs always use the deterministic stub, whatever
+`LLM_PROVIDER` is set to, so they make no paid API calls. A claim you inject is
+treated like any other: if the evidence supports it, it ships, in wording taken
+from the evidence.
+
 ## Status
 
 - Built fresh during the **Dec 1–7, 2026** Zyrelyx sprint window. No code from
@@ -80,7 +95,8 @@ Run the server:
 
 ```bash
 .venv/bin/uvicorn app.server:app --port 3000
-# GET  /            status page
+# GET  /            judge workspace: pick a scenario, add a false claim, run it
+# POST /workspace/run  run the workspace form in stub mode, returns a page
 # POST /run         run the scripted incident, returns the verified report JSON
 #                   (tool_outputs holds the exact evidence the verifier checked)
 # POST /demo/run    stub run rendered as a page (shipped beside rejected claims)

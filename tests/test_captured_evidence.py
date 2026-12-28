@@ -7,19 +7,21 @@ from fastapi.testclient import TestClient
 import app.pipeline as pipeline
 import app.server as server
 from app.agents import Claim
-from app.demo import FALSE_CLAIMS, render_demo_page
+from app.demo import FALSE_CLAIMS
 from app.llm import StubLLM
 from app.pipeline import run_incident
 from app.telemetry import TelemetryService
+from app.workspace import Selection, render_report_page
 
 
 class _Evidence(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.blocks, self.links, self._current = {}, set(), None
+        self.blocks, self.links, self.ids, self._current = {}, set(), set(), None
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        self.ids.add(attrs.get("id"))
         if tag == "pre" and attrs.get("class") == "evidence":
             self._current = attrs["id"]
             self.blocks[self._current] = ""
@@ -33,6 +35,10 @@ class _Evidence(HTMLParser):
     def handle_data(self, data):
         if self._current:
             self.blocks[self._current] += data
+
+
+def _render(report):
+    return render_report_page(report, Selection(), None)
 
 
 def _parse(page):
@@ -75,7 +81,7 @@ def test_demo_shows_this_runs_outputs_without_collecting_again(monkeypatch):
     captured = reports[0]["tool_outputs"]
     assert {k.removeprefix("evidence-"): json.loads(v) for k, v in parsed.blocks.items()} == captured
     assert "captured-in-call-" in json.dumps(captured)
-    assert parsed.links and parsed.links <= set(parsed.blocks)
+    assert parsed.links and parsed.links <= parsed.ids
 
 
 def test_restricted_run_shows_only_what_it_captured():
@@ -83,7 +89,7 @@ def test_restricted_run_shows_only_what_it_captured():
                   {"service": "payments-api", "pattern": "timeout", "from_time": "02:12"})
     report = run_incident({"service": "payments-api", "diagnostic_scope": "health",
                            "window": ["02:00", "02:04"]}, client=StubLLM(), extra_claims=[claim])
-    parsed = _parse(render_demo_page(report, injected=True))
+    parsed = _parse(_render(report))
 
     assert "evidence-logs:payments-api" not in parsed.blocks
     assert "evidence-logs:payments-api" not in parsed.links
@@ -92,7 +98,7 @@ def test_restricted_run_shows_only_what_it_captured():
 
 def test_demo_renders_claims_with_malformed_citations():
     claim = Claim("demo-none", None, "metric_change", None, {})
-    page = render_demo_page(run_incident(client=StubLLM(), extra_claims=[claim]), injected=True)
+    page = _render(run_incident(client=StubLLM(), extra_claims=[claim]))
     assert "(no readable claim text)" in page
     assert "no usable citation" in page
 

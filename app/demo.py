@@ -1,23 +1,19 @@
-"""Judge-demo surface: the scripted incident rendered as a web page, plus
-an optional false-claim injection run.
+"""False claims a judge can add to a stub run: three built in, or their own.
 
-The demo always runs the deterministic stub pipeline over synthetic
-telemetry, so it is freely runnable with no provider key and no run token
-(unless an operator configures one). The injected claims below are the
-demo's centrepiece: they are plausible, confidently worded, and false —
-each in a different way — and the verifier is expected to reject every one
-of them, on the record, with its reason.
+The verifier is expected to reject every built-in one, on the record. A
+judge's own claim gets no special treatment: it ships only if it is true.
 """
 from __future__ import annotations
 
-import html
-import json
+import re
+from dataclasses import dataclass
 
-from .agents import Claim
+from .agents import METRIC_SOURCES, Claim
+from .evidence import CAUSES
 
-# Three false claims, one per failure mode the verifier exists to catch:
-# a wrong root cause the telemetry contradicts, a citation to a tool
-# output that does not exist, and a real metric with a wrong number.
+# One per failure mode the verifier exists to catch: a wrong root cause the
+# telemetry contradicts, a citation to a tool output that does not exist, and
+# a real metric with a wrong number.
 FALSE_CLAIMS = [
     Claim("demo-tls",
           "The outage was caused by the payments-db TLS certificate expiring.",
@@ -31,149 +27,89 @@ FALSE_CLAIMS = [
           "metric_change", ["metrics:clients"],
           {"metric": "retry_attempts_per_min", "from": 40, "to": 500}),
 ]
+INJECTED_PREFIX = "demo-"
+CUSTOM_ID = "demo-custom"
+
+_SERVICES = {"checkout-api": "checkout-api", "payments-api": "payments-api"}
 
 
-def _excerpt(outputs: dict, cid: str) -> str:
-    if cid not in outputs:
-        return "no such tool output exists in this run — nothing backs this citation"
-    text = json.dumps(outputs[cid])
-    return text if len(text) <= 240 else text[:237] + "..."
+@dataclass(frozen=True)
+class Fact:
+    name: str
+    label: str
+    default: str
+    options: dict[str, str] | None = None
+    numeric: bool = False
 
 
-def _esc(value) -> str:
-    return html.escape(str(value), quote=True)
+@dataclass(frozen=True)
+class Template:
+    label: str
+    text: str
+    citations: str
+    facts: tuple[Fact, ...]
+    hint: str
 
 
-def _evidence_id(cid: str) -> str:
-    return _esc(f"evidence-{cid}")
+TEMPLATES = {
+    "metric_change": Template(
+        "Metric", "Retry attempts only rose to 500 per minute.", "metrics:clients",
+        (Fact("metric", "Metric", "retry_attempts_per_min", {m: m for m in METRIC_SOURCES}),
+         Fact("from", "Before the incident", "40", numeric=True),
+         Fact("to", "Incident peak", "500", numeric=True)),
+        "Set the peak to 3920 and the claim is true, so it ships."),
+    "root_cause": Template(
+        "Root cause", "A surge in customer traffic took payments down.", "metrics:http",
+        (Fact("cause", "Cause", "traffic_surge", CAUSES),),
+        "TLS expiry is checked against logs:payments-api, a database crash against metrics:pool."),
+    "deploy": Template(
+        "Deploy", "checkout-api v2.15.0 went out at 02:20.", "events:deploys",
+        (Fact("service", "Service", "checkout-api", _SERVICES),
+         Fact("version", "Version", "v2.15.0"), Fact("time", "Time (HH:MM:SS)", "02:20:00")),
+        "The deploy on record is v2.14.0 at 02:07:41."),
+    "config": Template(
+        "Config", "The new release set max_retries to 99.", "logs:checkout-api",
+        (Fact("service", "Service", "checkout-api", _SERVICES),
+         Fact("setting", "Setting", "max_retries",
+              {"max_retries": "max_retries", "backoff_ms": "backoff_ms"}),
+         Fact("value", "Value", "99")),
+        "The checkout-api logs record both settings."),
+    "log_pattern": Template(
+        "Log line", "payments-api was killed for running out of memory.", "logs:payments-api",
+        (Fact("service", "Service", "payments-api", _SERVICES),
+         Fact("pattern", "Log text", "OutOfMemory"), Fact("from_time", "First seen (HH:MM)", "02:05")),
+        "Try the text \"connection acquire timeout\" at 02:12."),
+    "health": Template(
+        "Health", "checkout-api was failing health checks too.", "health:checkout-api",
+        (Fact("service", "Service", "checkout-api", _SERVICES),
+         Fact("status_summary", "Status", "degraded",
+              {"degraded": "Degraded", "healthy_throughout": "Healthy throughout"})),
+        "Each service has its own health output."),
+}
 
 
-def _citation_row(outputs: dict, cid: str) -> str:
-    label = f"<code>{_esc(cid)}</code>"
-    if cid in outputs:
-        label = f'<a href="#{_evidence_id(cid)}">{label}</a>'
-    return f"<li>{label}: {_esc(_excerpt(outputs, cid))}</li>"
+def field_name(kind: str, name: str) -> str:
+    return f"{kind}.{name}"
 
 
-def _evidence_section(outputs: dict) -> str:
-    # The id sits on the <pre> inside <details>, so following a citation link
-    # opens the collapsed block without any script.
-    return "".join(
-        f"<details><summary><code>{_esc(cid)}</code></summary>"
-        f'<pre class="evidence" id="{_evidence_id(cid)}">'
-        f"{_esc(json.dumps(payload, indent=2))}</pre></details>"
-        for cid, payload in outputs.items()) or "<p>none — no tool output was captured</p>"
+FIELDS = frozenset(field_name(kind, name) for kind, template in TEMPLATES.items()
+                   for name in ("text", "citations", *(fact.name for fact in template.facts)))
 
 
-def _claim_row(claim: dict, outputs: dict, *, rejected: bool) -> str:
-    evidence = "".join(_citation_row(outputs, cid) for cid in claim["citations"])
-    if rejected:
-        evidence = evidence or "<li>no usable citation</li>"
-        return (
-            '<article class="claim rejected">'
-            f"<p class=\"claim-text\">{_esc(claim['text'] or '(no readable claim text)')}</p>"
-            f"<p><b>Verifier reason:</b> {_esc(claim['reason'])} "
-            f"<code>{_esc(claim['reason_code'])}</code></p>"
-            f"<p><b>Evidence checked:</b></p><ul>{evidence}</ul>"
-            "</article>")
-    return (
-        '<article class="claim shipped">'
-        f"<p class=\"claim-text\">{_esc(claim['text'])}</p>"
-        f"<p><b>Evidence checked:</b></p><ul>{evidence}</ul>"
-        "</article>")
+def _number(text: str):
+    """A number when the text is plainly one; otherwise the text itself, which
+    the verifier then rejects on the record."""
+    if re.fullmatch(r"-?[0-9]{1,15}", text):
+        return int(text)
+    return float(text) if re.fullmatch(r"-?[0-9]{1,12}\.[0-9]{1,6}", text) else text
 
 
-_PAGE = """<!doctype html>
-<html><head><title>Verified Incident Response — demo run</title>
-<style>
-body {{ font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 1100px; padding: 0 1rem; }}
-.banner {{ background: #fff3cd; border: 1px solid #d6a419; padding: .6rem 1rem; border-radius: 6px; }}
-.columns {{ display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }}
-@media (max-width: 800px) {{ .columns {{ grid-template-columns: 1fr; }} }}
-.claim {{ border: 1px solid #ccc; border-radius: 6px; padding: .6rem 1rem; margin: .6rem 0; }}
-.shipped {{ border-left: 6px solid #1a7f37; }}
-.rejected {{ border-left: 6px solid #b42318; background: #fdf3f2; }}
-.claim-text {{ font-weight: 600; }}
-pre {{ white-space: pre-wrap; background: #f6f8fa; padding: 1rem; border-radius: 6px; }}
-pre.evidence {{ max-height: 24rem; overflow: auto; }}
-pre.evidence:target {{ outline: 3px solid #d6a419; }}
-li {{ overflow-wrap: anywhere; }}
-code {{ background: #f0f0f0; padding: 0 .25rem; }}
-</style></head>
-<body>
-<p><a href="/">← back to start</a> · <a href="/traces">traces</a></p>
-<h1>Verified Incident Response — demo run</h1>
-<p class="banner"><b>Synthetic telemetry.</b> This run uses the deterministic
-stub pipeline over synthetic data for the scripted incident
-<b>INC-001-payments-pool</b> — "Retry storm drowns the payments DB pool".
-No live LLM inference is involved in this demo run.</p>
-{injected_banner}
-<p><b>Triage:</b> {triage}</p>
-<p><b>Outcome:</b> {shipped_count} claims shipped, {rejected_count} rejected
-in {wall}s (provider: {provider}, model: {model}).</p>
-{degraded}
-<div class="columns">
-<section>
-<h2>✅ Shipped — every claim verified against its evidence</h2>
-{shipped}
-</section>
-<section>
-<h2>⛔ Rejected — the verifier said no</h2>
-{rejected}
-</section>
-</div>
-<h2>Verified timeline</h2>
-<ul>{timeline}</ul>
-<h2>Postmortem draft</h2>
-<pre>{postmortem}</pre>
-<h2>Evidence captured in this run</h2>
-<p>The exact tool outputs the verifier checked, unedited. Citations above link here.</p>
-{evidence}
-</body></html>"""
-
-
-def render_demo_page(report: dict, *, injected: bool) -> str:
-    """Render a pipeline report as the judge-facing demo page: shipped
-    claims beside rejected claims, each rejection with the verifier's
-    reason and the evidence it checked. All evidence shown comes from the
-    report itself; nothing is collected again here."""
-    outputs = report["tool_outputs"]
-    shipped = report.get("claims_shipped", [])
-    rejected = report.get("claims_rejected", [])
-    injected_banner = ""
-    if injected:
-        caught = sum(1 for r in rejected
-                     if str(r.get("claim_id", "")).startswith("demo-"))
-        injected_banner = (
-            '<p class="banner"><b>False-claim injection: ON.</b> '
-            f"{report.get('claims_injected', 0)} plausible but unsupported "
-            "claims were added to the draft before verification. "
-            f"The verifier rejected {caught} of them; they are in the "
-            "rejected column with its reasons.</p>")
-    triage = report.get("triage", {})
-    triage_text = (f"{triage.get('severity', '')} — {triage.get('summary', '')}"
-                   if triage else "")
-    degraded = ""
-    if report.get("degraded_mode"):
-        degraded = (f"<p><b>Degraded mode:</b> "
-                    f"{_esc(report['degraded_mode'])}</p>")
-    timeline = "".join(
-        f"<li><b>{_esc(item.get('time'))}</b> — {_esc(item.get('event'))}</li>"
-        for item in report.get("timeline", [])) or "<li>none</li>"
-    return _PAGE.format(
-        injected_banner=injected_banner,
-        triage=_esc(triage_text),
-        shipped_count=len(shipped),
-        rejected_count=len(rejected),
-        wall=_esc(report.get("wall_seconds", "")),
-        provider=_esc(report.get("provider", "")),
-        model=_esc(report.get("model", "")),
-        degraded=degraded,
-        shipped="".join(_claim_row(c, outputs, rejected=False) for c in shipped)
-                or "<p>none</p>",
-        rejected="".join(_claim_row(r, outputs, rejected=True) for r in rejected)
-                 or "<p>none — every drafted claim was supported</p>",
-        timeline=timeline,
-        postmortem=_esc(report.get("postmortem", "")),
-        evidence=_evidence_section(outputs),
-    )
+def custom_claim(kind: str, form: dict[str, str]) -> Claim:
+    """Build a judge's claim from form fields. Raises KeyError if one is absent."""
+    template = TEMPLATES[kind]
+    values = {fact.name: form[field_name(kind, fact.name)].strip() for fact in template.facts}
+    return Claim(
+        CUSTOM_ID, form[field_name(kind, "text")], kind,
+        [cid.strip() for cid in form[field_name(kind, "citations")].split(",") if cid.strip()],
+        {fact.name: _number(values[fact.name]) if fact.numeric else values[fact.name]
+         for fact in template.facts})
