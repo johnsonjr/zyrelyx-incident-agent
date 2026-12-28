@@ -55,6 +55,21 @@ Run the tests:
 .venv/bin/pytest
 ```
 
+Run the scenario eval offline (no API calls):
+
+```bash
+.venv/bin/python -m eval.run_eval --provider stub --suite v1 --out /tmp/eval-v1
+.venv/bin/python -m eval.run_eval --provider stub --suite v2 --out /tmp/eval-v2
+```
+
+`v1` is the original pre-registration in `scenarios/` and the default. `s05`
+fails there by one expectation, as published. `v2` uses the same scenarios, but
+`scenarios/v2/s05.json` replaces the original `s05` expectation, for the reason
+in `evidence/s05_root_cause.md`. Each report names the suite and the version
+used for every scenario. In both suites the harness adds the registered false
+claims to every run, and the suite fails if any of them ships or is missing
+from the rejected claims.
+
 Run the pipeline once (CLI):
 
 ```bash
@@ -67,6 +82,7 @@ Run the server:
 .venv/bin/uvicorn app.server:app --port 3000
 # GET  /            status page
 # POST /run         run the scripted incident, returns the verified report JSON
+#                   (tool_outputs holds the exact evidence the verifier checked)
 # POST /demo/run    stub run rendered as a page (shipped beside rejected claims)
 # POST /demo/inject same run with three false claims added to the draft
 # GET  /traces      list recent incident traces

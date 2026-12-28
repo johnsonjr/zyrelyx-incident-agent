@@ -5,13 +5,13 @@ import eval.run_eval as run_eval
 
 def _empty_report(alert):
     return {"claims_shipped": [], "claims_rejected": [],
-            "degraded_mode": None}
+            "degraded_mode": None, "tool_outputs": {}}
 
 
 def test_zero_shipped_claims_fails_e1(monkeypatch):
     monkeypatch.setattr(run_eval, "run_incident",
                         lambda alert, client=None, inject=False,
-                        failure_point=None: _empty_report(alert))
+                        failure_point=None, extra_claims=None: _empty_report(alert))
     data = run_eval.run_suite("stub")
     assert data["claims_total_shipped"] == 0
     assert data["metrics"]["E1_citation_rate"] == 0.0
