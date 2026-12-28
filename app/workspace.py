@@ -99,13 +99,14 @@ def _custom_fields(selection: Selection) -> Safe:
             inputs.append(el("label", el("span", fact.label), control))
         panels.append(el(
             "div",
-            el("label", el("span", "What the claim says"),
-               el("input", type="text", name=field_name(kind, "text"),
-                  value=value("text", template.text), maxlength=300), class_="wide"),
             inputs,
             el("label", el("span", "Evidence it cites"),
                el("input", type="text", name=field_name(kind, "citations"),
                   value=value("citations", template.citations), maxlength=300, list="output-ids")),
+            el("label", el("span", "Your wording (optional)"),
+               el("input", type="text", name=field_name(kind, "text"), value=value("text", ""),
+                  maxlength=300, placeholder="Leave blank to word it from the values above"),
+               class_="wide"),
             el("p", template.hint, class_="hint"),
             class_=f"panel panel-{kind}"))
     return el(
@@ -261,7 +262,7 @@ def _card(claim: dict, report: dict, finding: Finding, written: dict[str, str]) 
                                       class_="badge bad" if rejected else "badge ok"),
            el("code", claim_id), class_="badges"),
         el("h3", claim["text"] or "(no readable claim text)"),
-        el("p", "You wrote: “", written[claim_id], "”. The report states what the evidence shows instead.",
+        el("p", "The claim said: “", written[claim_id], "”. The report states what the evidence shows instead.",
            class_="note") if not rejected and claim_id in written else None,
         el("p", f"The stub's own draft made this same claim ({', '.join(twins)}).", class_="note")
         if twins else None,

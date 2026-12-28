@@ -124,7 +124,7 @@ td:last-child { white-space: nowrap; overflow-wrap: normal; padding-right: 0; }
 td.ok { color: var(--ok); } .bad { color: var(--bad); } td.bad { font-weight: 700; }
 .mismatch td:nth-child(3) { font-weight: 700; }
 figure { margin-top: .8rem; }
-figure svg { width: 100%; height: auto; display: block; background: #f8f9fb; border-radius: 6px; }
+figure svg { width: 100%; max-width: 460px; height: auto; display: block; background: #f8f9fb; border-radius: 6px; }
 .series { fill: none; stroke: var(--ink); stroke-width: 1.8; }
 .claimed { stroke: var(--bad); stroke-width: 1.6; stroke-dasharray: 5 4; }
 .shipped .claimed { stroke: var(--ok); }

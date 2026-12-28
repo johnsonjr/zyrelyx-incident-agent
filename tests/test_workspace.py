@@ -58,7 +58,7 @@ class _Page(HTMLParser):
 def _form(kind="metric_change", scenario="s01", **changes):
     template = TEMPLATES[kind]
     form = {"scenario": scenario, "inject": "custom", "claim_type": kind,
-            field_name(kind, "text"): template.text,
+            field_name(kind, "text"): "",
             field_name(kind, "citations"): template.citations}
     form.update({field_name(kind, fact.name): fact.default for fact in template.facts})
     form.update({field_name(kind, name.rstrip("_")): value for name, value in changes.items()})
@@ -130,8 +130,16 @@ def test_each_custom_claim_example_is_rejected(kind):
     assert "Your claim was rejected" in page
     card = _Page(page).card("demo-custom")
     assert card.startswith("Injected by you Rejected")
-    assert TEMPLATES[kind].text in card
     assert "Mismatch" in card
+
+
+def test_blank_wording_follows_the_values():
+    assert "retry_attempts_per_min went from 40 to 900." in _Page(
+        _run(_form(to="900", text="  "))).card("demo-custom")
+    assert "The root cause was: Database crash." in _Page(
+        _run(_form("root_cause", cause="db_crash"))).card("demo-custom")
+    assert "checkout-api {service} was deployed at 02:20:00." in _Page(
+        _run(_form("deploy", version="{service}"))).card("demo-custom")
 
 
 def test_true_custom_claim_ships_with_text_taken_from_the_evidence():
@@ -139,7 +147,7 @@ def test_true_custom_claim_ships_with_text_taken_from_the_evidence():
     assert "Your claim shipped, because the evidence supports it" in page
     card = _Page(page).card("demo-custom")
     assert "payments-api retry_attempts_per_min: baseline average 40.75, incident peak 3920." in card
-    assert "You wrote: “Everything is on fire.”" in card
+    assert "The claim said: “Everything is on fire.”" in card
     postmortem = page.split('class="postmortem"')[1].split("</pre>")[0]
     assert "on fire" not in postmortem
 
@@ -152,7 +160,6 @@ def test_true_custom_claim_ships_with_text_taken_from_the_evidence():
     ({"to": "lots"}, "invalid_facts"),
     ({"to": "1e999"}, "invalid_facts"),
     ({"to": "-5"}, "invalid_facts"),
-    ({"text": "   "}, "invalid_claim"),
     ({"text": "x" * 1001}, "invalid_claim"),
     ({"to": "500"}, "unsupported_facts"),
 ])

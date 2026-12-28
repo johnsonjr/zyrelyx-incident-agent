@@ -45,7 +45,7 @@ class Fact:
 @dataclass(frozen=True)
 class Template:
     label: str
-    text: str
+    wording: str  # the claim's sentence, when the judge does not write one
     citations: str
     facts: tuple[Fact, ...]
     hint: str
@@ -53,34 +53,34 @@ class Template:
 
 TEMPLATES = {
     "metric_change": Template(
-        "Metric", "Retry attempts only rose to 500 per minute.", "metrics:clients",
+        "Metric", "{metric} went from {from} to {to}.", "metrics:clients",
         (Fact("metric", "Metric", "retry_attempts_per_min", {m: m for m in METRIC_SOURCES}),
          Fact("from", "Before the incident", "40", numeric=True),
          Fact("to", "Incident peak", "500", numeric=True)),
         "Set the peak to 3920 and the claim is true, so it ships."),
     "root_cause": Template(
-        "Root cause", "A surge in customer traffic took payments down.", "metrics:http",
+        "Root cause", "The root cause was: {cause}.", "metrics:http",
         (Fact("cause", "Cause", "traffic_surge", CAUSES),),
         "TLS expiry is checked against logs:payments-api, a database crash against metrics:pool."),
     "deploy": Template(
-        "Deploy", "checkout-api v2.15.0 went out at 02:20.", "events:deploys",
+        "Deploy", "{service} {version} was deployed at {time}.", "events:deploys",
         (Fact("service", "Service", "checkout-api", _SERVICES),
          Fact("version", "Version", "v2.15.0"), Fact("time", "Time (HH:MM:SS)", "02:20:00")),
         "The deploy on record is v2.14.0 at 02:07:41."),
     "config": Template(
-        "Config", "The new release set max_retries to 99.", "logs:checkout-api",
+        "Config", "{service} set {setting} to {value}.", "logs:checkout-api",
         (Fact("service", "Service", "checkout-api", _SERVICES),
          Fact("setting", "Setting", "max_retries",
               {"max_retries": "max_retries", "backoff_ms": "backoff_ms"}),
          Fact("value", "Value", "99")),
         "The checkout-api logs record both settings."),
     "log_pattern": Template(
-        "Log line", "payments-api was killed for running out of memory.", "logs:payments-api",
+        "Log line", "{service} first logged '{pattern}' at {from_time}.", "logs:payments-api",
         (Fact("service", "Service", "payments-api", _SERVICES),
          Fact("pattern", "Log text", "OutOfMemory"), Fact("from_time", "First seen (HH:MM)", "02:05")),
         "Try the text \"connection acquire timeout\" at 02:12."),
     "health": Template(
-        "Health", "checkout-api was failing health checks too.", "health:checkout-api",
+        "Health", "{service} health: {status_summary}.", "health:checkout-api",
         (Fact("service", "Service", "checkout-api", _SERVICES),
          Fact("status_summary", "Status", "degraded",
               {"degraded": "Degraded", "healthy_throughout": "Healthy throughout"})),
@@ -108,8 +108,11 @@ def custom_claim(kind: str, form: dict[str, str]) -> Claim:
     """Build a judge's claim from form fields. Raises KeyError if one is absent."""
     template = TEMPLATES[kind]
     values = {fact.name: form[field_name(kind, fact.name)].strip() for fact in template.facts}
+    shown = {fact.name: (fact.options or {}).get(values[fact.name], values[fact.name])
+             for fact in template.facts}
+    written = form[field_name(kind, "text")]
     return Claim(
-        CUSTOM_ID, form[field_name(kind, "text")], kind,
+        CUSTOM_ID, written if written.strip() else template.wording.format_map(shown), kind,
         [cid.strip() for cid in form[field_name(kind, "citations")].split(",") if cid.strip()],
         {fact.name: _number(values[fact.name]) if fact.numeric else values[fact.name]
          for fact in template.facts})
