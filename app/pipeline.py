@@ -115,6 +115,7 @@ def _llm_step(client, fn, notes: list[str], step: str, deadline: float):
 
 def run_incident(alert: dict | None = None, *, client=None,
                  inject: bool = False, failure_point: str | None = None,
+                 extra_claims: list | None = None,
                  deadline_seconds: float = DEFAULT_DEADLINE_SECONDS) -> dict:
     started = time.monotonic()
     if not math.isfinite(deadline_seconds) or deadline_seconds <= 0:
@@ -154,6 +155,7 @@ def run_incident(alert: dict | None = None, *, client=None,
                            "summary": "Unknown service — no telemetry exists for it.",
                            "suspected_area": "unknown"},
                 "timeline": [], "claims_shipped": [], "claims_rejected": [],
+                "claims_injected": 0,
                 "postmortem": ("Insufficient evidence: no telemetry is "
                                "collected for the named service."),
                 "degraded_mode": "insufficient evidence for the named service",
@@ -191,6 +193,9 @@ def run_incident(alert: dict | None = None, *, client=None,
                 client, lambda c: agents.draft(c, alert, tool_outputs),
                 notes, "draft", deadline)
             usage.add(u)
+            if extra_claims:
+                claims = [*claims, *extra_claims]
+                span.set_attribute("draft.injected_claims", len(extra_claims))
             span.set_attribute("agent.name", "draft")
             span.set_attribute("llm.model", client.model)
             span.set_attribute("draft.claims_total", len(claims))
@@ -218,6 +223,7 @@ def run_incident(alert: dict | None = None, *, client=None,
             "claims_shipped": [{"id": c.id, "text": c.text, "kind": c.kind,
                                 "citations": c.citations, "facts": c.facts} for c in shipped],
             "claims_rejected": rejected,
+            "claims_injected": len(extra_claims) if extra_claims else 0,
             "postmortem": pm,
             "degraded_mode": "; ".join(notes) if notes else None,
             "usage": {"prompt_tokens": usage.prompt_tokens,

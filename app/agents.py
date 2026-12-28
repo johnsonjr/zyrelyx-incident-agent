@@ -281,7 +281,8 @@ def verify_all(claims: list[Claim], tool_outputs: dict) -> tuple[list[Claim], li
             shipped.append(replace(claim, text=text))
         else:
             rejected.append({"claim_id": claim.id, "text": claim.text,
-                             "kind": claim.kind, "reason": reason})
+                             "kind": claim.kind, "reason": reason,
+                             "citations": list(claim.citations)})
     return shipped, rejected
 
 
