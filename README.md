@@ -67,6 +67,8 @@ Run the server:
 .venv/bin/uvicorn app.server:app --port 3000
 # GET  /            status page
 # POST /run         run the scripted incident, returns the verified report JSON
+# POST /demo/run    stub run rendered as a page (shipped beside rejected claims)
+# POST /demo/inject same run with three false claims added to the draft
 # GET  /traces      list recent incident traces
 # GET  /traces/<id> one trace waterfall (JSON)
 ```
@@ -77,3 +79,7 @@ API keys only via environment variables (`OPENROUTER_API_KEY`,
 `ANTHROPIC_API_KEY`), never committed. The pre-commit hook in
 `hooks/pre-commit` greps staged files for key patterns and blocks the commit
 if it finds one.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).

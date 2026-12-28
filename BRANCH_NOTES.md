@@ -1,8 +1,9 @@
 # BRANCH_NOTES — feature/judge-demo
 
-Base: `main @ c0d5116`. This branch is **not merged**; main remains the
-clean, submittable line. Everything below was verified on this branch
-with the stub provider only — $0 spend, no live API calls.
+Base: `main @ c0d5116`. Folded into the v2 rebuild branch at `65ab695`
+(Bolt B01); the notes below are the original branch record. Everything
+below was verified on `feature/judge-demo` with the stub provider only —
+$0 spend, no live API calls.
 
 ## What changed
 
