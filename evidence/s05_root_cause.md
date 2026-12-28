@@ -45,3 +45,17 @@ both show the identical s05 failure, which is what makes the
 expectation-mismatch diagnosis solid: the failure is
 provider-independent and deterministic, present in the stub suite
 before the live suite ever ran.
+
+## Re-registration for v2 (Dec 28, 2026)
+
+The v2 build changes routing and the verifier, so its suite is a new run. As the
+disposition above recommended, `s05` was re-registered before the v2 suite ran:
+
+- `degraded_note_expected` changed from `false` to `true`.
+- `degraded_note_contains: "insufficient evidence"` was added, so an unrelated
+  note no longer satisfies the check.
+- The scenario file carries a `registration` block with the revision and reason.
+
+The other nine scenario files are unchanged. The pipeline's behaviour for `s05`
+is also unchanged. The v1 results stay on record at 9 of 10, and
+`tests/test_evals.py` proves that revision 1 of `s05` would still fail the suite.

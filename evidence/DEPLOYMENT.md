@@ -1,12 +1,17 @@
-# Live deployment — verification record
+# v1 deployment: verification record
+
+> **Historical.** This records the v1 deployment on Dec 5, 2026. On Dec 28,
+> 2026 the same service returned 500 on `/` and 503 on `/health`. v2 has not been
+> deployed. The project ID and the URL containing the project number were
+> removed from this file on Dec 28, 2026.
 
 Deployed and verified Dec 5, 2026, ~23:30 EST (fresh session, public URL).
 
 ## Service
 
-- **Live URL:** https://zyrelyx-incident-agent-651095413251.us-central1.run.app
+- **Live URL:** (removed)
 - **Platform:** Google Cloud Run, region `us-central1`
-- **Project:** `silicon-bivouac-204111` ("My First Project")
+- **Project:** (removed)
 - **Revision:** `zyrelyx-incident-agent-00001-7qx`
 - **Deployed source:** GitHub `main` commit `ea4b3b1`, deployed from a clean
   clone of the public repo (github.com/johnsonjr/zyrelyx-incident-agent)

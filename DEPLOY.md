@@ -1,54 +1,56 @@
-# Deploy Runbook — Zyrelyx Incident Agent
+# Deploy
 
-> **Status: Deployment has NOT been run yet; it is blocked on JJ's GCP billing card.**
+For local hosting, use Docker Compose as described in the [README](README.md).
+This page covers Google Cloud Run.
 
-## Prerequisites
+> **Status on Dec 28, 2026:** the v1 service returns 500 on `/` and 503 on
+> `/health`. The error pages come from Google's front end, not from this app,
+> so the container is not serving. The cause is not known without access to
+> the service's logs. This version has not been deployed.
 
-- `gcloud` CLI installed and authenticated (`gcloud auth login`, `gcloud config set project <PROJECT_ID>`)
-- GCP project with billing enabled — **requires a billing account with a card on file (JJ action)**. Expected charge is $0 on the Cloud Run free tier at the configured scale-to-zero settings.
-- No API key needed for the default stub deploy.
+## Find out why v1 is down
 
-## Deploy
+```sh
+gcloud run services describe zyrelyx-incident-agent --region us-central1
+gcloud run services logs read zyrelyx-incident-agent --region us-central1 --limit 50
+```
+
+Check that billing is still active on the project as well.
+
+## Deploy the stub demo
+
+You need an authenticated `gcloud`, a selected project and active billing.
 
 ```sh
 ./deploy.sh
+python3 scripts/smoke.py https://YOUR-SERVICE-URL
 ```
 
-The script deploys the public stub demo with up to two Cloud Run instances.
-It sets `LLM_PROVIDER=stub`. The rate and concurrency limits apply to each
-server process. After deployment, verify `GET /health`, run `POST /run` and
-inspect the corresponding trace through `GET /traces/{id}`. Verify the
-published URL from a fresh session before adding it to Devpost.
+The script caps the service at one instance, because traces and run limits
+live in that instance's SQLite file. Cloud Run's disk is temporary, so traces
+are lost when the instance stops. Use a host with a persistent disk if they
+must survive.
 
-## Configure a live provider
+To avoid cold starts during judging, change `--min-instances 0` to `1` and
+redeploy. This keeps one instance running and billed, so set it back afterwards.
 
-For an authorized live deployment, set `LLM_PROVIDER` to `anthropic` or
-`openrouter` when running `./deploy.sh`. Set `PROVIDER_KEY_SECRET` and
-`RUN_TOKEN_SECRET` to Secret Manager references such as
-`incident-provider-key:1` and `incident-run-token:1`. The script maps the
-first to the provider API key and the second to `RUN_API_TOKEN`. Send
-`Authorization: Bearer <token>` with `POST /run` and confirm the provider,
-model and `degraded_mode` field in the result.
+## Deploy with a live provider
 
-Direct Anthropic defaults to `claude-haiku-5-5`. OpenRouter defaults to
-`anthropic/claude-haiku-4.5`. Set `LLM_MODEL` to override the relevant default.
-
-Trace reads are public on the demo deployment. Use synthetic alerts and
-telemetry. The default store is process-local. Set `TRACE_DB_PATH` on a
-persistent SQLite-compatible volume if restart retention is required.
-
-## Judging week option (Dec 8–12)
-
-To avoid cold starts while judges are evaluating, pin one warm instance for Dec 8–12 only:
-
-- Edit `deploy.sh`: change `--min-instances 0` to `--min-instances 1`, then run `./deploy.sh`.
-- Cost: ≈$1.62 for the week at 1 CPU / 512Mi.
-- **After Dec 13:** set `--min-instances` back to `0` and redeploy, so the service returns to scale-to-zero ($0 idle).
-
-## Rollback
-
-Delete the service entirely:
+Store the provider key and a run token in Secret Manager, then pass their
+references:
 
 ```sh
-gcloud run services delete zyrelyx-incident-agent --region us-central1 --platform managed
+LLM_PROVIDER=openrouter \
+PROVIDER_KEY_SECRET=incident-provider-key:1 \
+RUN_TOKEN_SECRET=incident-run-token:1 \
+./deploy.sh
+```
+
+Callers must then send `Authorization: Bearer <token>`. This applies to the
+stub demo too, and the workspace shows a field for the token.
+
+## Remove the service
+
+```sh
+gcloud run services delete zyrelyx-incident-agent --region us-central1
 ```

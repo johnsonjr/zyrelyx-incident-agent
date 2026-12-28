@@ -1,5 +1,9 @@
 # Remediation checkpoint
 
+> This is the v1 checkpoint from Dec 5, 2026, kept as a record. For v2, see the
+> status section in [DEFECTS.md](DEFECTS.md) and the results in
+> [evidence/v2](../evidence/v2).
+
 ## Working state
 
 - Isolated branch is `qa/remediation-sprint`.

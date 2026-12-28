@@ -1,5 +1,10 @@
 # DEMO_SCRIPT — Verified Incident Response
 
+> **Written for v1.** The beats still apply, but v2 has an interactive workspace
+> at `/`. Film Beats 2 to 4 there: run `INC-001`, follow the TLS claim's link to
+> `INC-002`, then run `s02` for the tool failure. The Beat 5 numbers are v1
+> live-model results and do not describe v2.
+
 **Video:** ≤180 seconds, screen recording of the live system only (no slides except Beat 1–2 title cards)
 **Storyboard source:** `DEMO_STORY.md` — 6 beats, mapped 1:1 below
 **Recording target:** A current build running locally or on a verified deployment
@@ -103,7 +108,7 @@
 - "Synthetic telemetry" is spoken again at ~1:05 while diagnostic outputs are in frame.
 - Narration says "the agents" throughout the run beats. One model-naming rule applies to the whole script: no narration line names a model or claims live LLM inference — the single exception is Beat 5's final sentence, which names the model only when the recorded run actually used the live provider (the LIVE variant). For a stub recording, the STUB variant is read and no model is named anywhere.
 - The verifier rejection (~1:35) is the centrepiece of the video. If it is not clearly readable on screen, the take fails — re-record.
-- The judge-demo surface (branch `feature/judge-demo`) renders this directly: the landing page's "Run the incident — inject a false claim" button runs the incident with three false claims in the draft and renders shipped vs rejected claims side by side, each rejection with the verifier's reason and the evidence it checked. If that build is what is on screen, film this beat on that page.
+- The workspace shows rejected claims beside published ones, each with its cited evidence. Film this beat on the TLS card.
 
 ---
 
