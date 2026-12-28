@@ -146,6 +146,7 @@ def run_incident(alert: dict | None = None, *, client=None,
         service = alert.get("service", "payments-api")
         if not isinstance(service, str) or service not in KNOWN_SERVICES:
             root.set_attribute("report.claims_shipped", 0)
+            _, rejected = agents.verify_all(extra_claims or [], {})
             return {
                 "incident_id": SCENARIO_ID, "synthetic": True,
                 "provider": client.name, "model": client.model,
@@ -154,8 +155,8 @@ def run_incident(alert: dict | None = None, *, client=None,
                            "service": service,
                            "summary": "Unknown service — no telemetry exists for it.",
                            "suspected_area": "unknown"},
-                "timeline": [], "claims_shipped": [], "claims_rejected": [],
-                "claims_injected": 0,
+                "timeline": [], "claims_shipped": [], "claims_rejected": rejected,
+                "claims_injected": len(rejected), "tool_outputs": {},
                 "postmortem": ("Insufficient evidence: no telemetry is "
                                "collected for the named service."),
                 "degraded_mode": "insufficient evidence for the named service",
@@ -207,7 +208,8 @@ def run_incident(alert: dict | None = None, *, client=None,
             span.set_attribute("verify.claims_rejected", len(rejected))
             for r in rejected:
                 span.add_event("claim.rejected", {
-                    "claim_id": r["claim_id"], "reason": r["reason"]})
+                    "claim_id": r["claim_id"], "reason_code": r["reason_code"],
+                    "reason": r["reason"]})
 
         with TRACER.start_as_current_span("agent.report") as span:
             timeline = agents.build_timeline(shipped)
@@ -224,6 +226,7 @@ def run_incident(alert: dict | None = None, *, client=None,
                                 "citations": c.citations, "facts": c.facts} for c in shipped],
             "claims_rejected": rejected,
             "claims_injected": len(extra_claims) if extra_claims else 0,
+            "tool_outputs": tool_outputs,
             "postmortem": pm,
             "degraded_mode": "; ".join(notes) if notes else None,
             "usage": {"prompt_tokens": usage.prompt_tokens,

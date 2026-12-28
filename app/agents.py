@@ -10,6 +10,7 @@ import json
 import math
 import re
 from dataclasses import dataclass, field, replace
+from typing import NamedTuple
 
 from .llm import LLMClient, LLMError, Usage
 
@@ -82,11 +83,13 @@ def draft(client: LLMClient, alert: dict, tool_outputs: dict) -> tuple[list[Clai
         raise LLMError("invalid draft envelope")
     claims = []
     for i, entry in enumerate(raw["claims"], 1):
-        if not isinstance(entry, dict) or entry.keys() != {"text", "kind", "citations", "facts"}:
+        # Only the envelope is checked here. Bad field values, including absent
+        # citations, go to the verifier so each one is rejected on the record.
+        if (not isinstance(entry, dict)
+                or entry.keys() | {"citations"} != {"text", "kind", "citations", "facts"}):
             raise LLMError("invalid draft claim envelope")
-        if not _valid_claim_container(entry["text"], entry["kind"], entry["citations"], entry["facts"]):
-            raise LLMError("invalid draft claim field types")
-        claims.append(Claim(id=f"c{i}", **entry))
+        claims.append(Claim(id=f"c{i}", text=entry["text"], kind=entry["kind"],
+                            citations=entry.get("citations"), facts=entry["facts"]))
     return claims, usage
 
 
@@ -113,11 +116,39 @@ FACT_FIELDS = {
 }
 
 
-def _valid_claim_container(text, kind, citations, facts) -> bool:
-    return (isinstance(text, str) and bool(text.strip()) and len(text) <= 1000
-            and isinstance(kind, str) and isinstance(facts, dict)
-            and isinstance(citations, list) and len(citations) <= 8
-            and all(isinstance(cid, str) and cid and len(cid) <= 80 for cid in citations))
+REJECTION_CODES = frozenset({
+    "invalid_claim", "missing_citations", "malformed_citations", "duplicate_citation",
+    "unknown_evidence", "invalid_facts", "citation_mismatch", "unusable_evidence",
+    "insufficient_evidence", "unsupported_facts", "unsupported_root_cause",
+})
+_MAX_TEXT, _MAX_CITATIONS, _MAX_CITATION_LENGTH = 1000, 8, 80
+
+
+class Rejection(NamedTuple):
+    code: str
+    reason: str
+
+
+def _citation_problem(citations, tool_outputs: dict) -> Rejection | None:
+    if citations is None or citations == []:
+        return Rejection("missing_citations", "claim cites no tool output")
+    if not isinstance(citations, list):
+        return Rejection("malformed_citations", "citations must be a list of tool-output ids, "
+                                                f"got {type(citations).__name__}")
+    if len(citations) > _MAX_CITATIONS:
+        return Rejection("malformed_citations",
+                         f"claim has {len(citations)} citations; the limit is {_MAX_CITATIONS}")
+    for position, cid in enumerate(citations, 1):
+        if not isinstance(cid, str) or not cid.strip() or len(cid) > _MAX_CITATION_LENGTH:
+            return Rejection("malformed_citations",
+                             f"citation {position} is not a valid tool-output id")
+    if len(set(citations)) != len(citations):
+        return Rejection("duplicate_citation", "duplicate citation")
+    for cid in citations:
+        if cid not in tool_outputs:
+            return Rejection("unknown_evidence", f"fabricated citation {cid!r}: "
+                                                 "no such tool output was captured in this run")
+    return None
 
 
 def _valid_facts(kind: str, facts: dict) -> bool:
@@ -176,16 +207,17 @@ def _required_sources(kind: str, facts: dict) -> set[str]:
     }.get(facts["cause"], set())
 
 
-def _root_cause(cause: str, cited: dict) -> tuple[str | None, str | None]:
+def _root_cause(cause: str, cited: dict) -> tuple[str | None, Rejection | None]:
     if cause == "tls_expiry":
         future_expiry = any("expires in 29 days" in line["msg"]
                             for line in cited["logs:payments-api"])
         reason = "no causal evidence of TLS expiry"
         if future_expiry:
             reason += " (cited warning says expires in 29 days)"
-        return None, reason
+        return None, Rejection("unsupported_root_cause", reason)
     if cause != ROOT_CAUSE:
-        return None, "cited telemetry does not establish this root cause"
+        return None, Rejection("unsupported_root_cause",
+                               "cited telemetry does not establish this root cause")
 
     deploys = [event["ts"] for event in cited["events:deploys"]
                if _deploy_matches(event, "checkout-api", "v2.14.0")]
@@ -203,27 +235,32 @@ def _root_cause(cause: str, cited: dict) -> tuple[str | None, str | None]:
                     for deploy in deploys for setting in settings)):
         return ("Likely cause: checkout-api v2.14.0 deployed with backoff_ms=0, "
                 "followed by elevated retries and payments-api pool saturation."), None
-    return None, "retry-storm evidence chain is incomplete in the cited telemetry"
+    return None, Rejection("unsupported_root_cause",
+                           "retry-storm evidence chain is incomplete in the cited telemetry")
 
 
-def _verified_text(claim: Claim, tool_outputs: dict) -> tuple[str | None, str | None]:
+def _verified_text(claim: Claim, tool_outputs: dict) -> tuple[str | None, Rejection | None]:
     kind, facts = claim.kind, claim.facts
-    if not _valid_claim_container(claim.text, kind, claim.citations, facts):
-        return None, "invalid claim field types"
-    if not claim.citations:
-        return None, "claim cites no tool output"
-    if len(set(claim.citations)) != len(claim.citations):
-        return None, "duplicate citation"
-    for cid in claim.citations:
-        if cid not in tool_outputs:
-            return None, f"fabricated citation {cid!r}"
+    if (not isinstance(claim.text, str) or not claim.text.strip() or len(claim.text) > _MAX_TEXT
+            or not isinstance(kind, str) or not isinstance(facts, dict)):
+        return None, Rejection("invalid_claim", "invalid claim field types")
+    problem = _citation_problem(claim.citations, tool_outputs)
+    if problem:
+        return None, problem
     if not _valid_facts(kind, facts):
-        return None, "invalid or incomplete facts for claim kind"
-
-    required = _required_sources(kind, facts)
-    if set(claim.citations) != required:
-        return None, "citations do not exactly match the evidence required for this claim"
+        return None, Rejection("invalid_facts", "invalid or incomplete facts for claim kind")
+    if set(claim.citations) != _required_sources(kind, facts):
+        return None, Rejection("citation_mismatch", "citations do not exactly match the evidence "
+                                                    "required for this claim")
     cited = {cid: tool_outputs[cid] for cid in claim.citations}
+    try:
+        return _match_evidence(kind, facts, cited)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
+        return None, Rejection("unusable_evidence",
+                               f"cited tool output is malformed ({type(e).__name__})")
+
+
+def _match_evidence(kind: str, facts: dict, cited: dict) -> tuple[str | None, Rejection | None]:
     if kind == "root_cause":
         return _root_cause(facts["cause"], cited)
 
@@ -242,7 +279,8 @@ def _verified_text(claim: Claim, tool_outputs: dict) -> tuple[str | None, str | 
         metric = facts["metric"]
         values = _metric_values(evidence["series"].get(metric, []))
         if values is None:
-            return None, "metric requires both baseline and incident samples"
+            return None, Rejection("insufficient_evidence",
+                                   "metric requires both baseline and incident samples")
         baseline, peak = values
         if (math.isclose(baseline, facts["from"], rel_tol=0.25)
                 and math.isclose(peak, facts["to"], rel_tol=0.13)
@@ -265,24 +303,37 @@ def _verified_text(claim: Claim, tool_outputs: dict) -> tuple[str | None, str | 
                 return f"{service} returned HTTP 200 in all {len(samples)} cited samples.", None
             if unhealthy and facts["status_summary"] == "degraded":
                 return f"{service} returned non-200 status in {len(unhealthy)} of {len(samples)} cited health samples.", None
-    return None, "cited telemetry does not support the stated facts"
+    return None, Rejection("unsupported_facts", "cited telemetry does not support the stated facts")
 
 
 def verify_claim(claim: Claim, tool_outputs: dict) -> str | None:
     """Check whether the structured claim has support in its citations."""
-    return _verified_text(claim, tool_outputs)[1]
+    rejection = _verified_text(claim, tool_outputs)[1]
+    return rejection.reason if rejection else None
+
+
+def _rejected_record(claim: Claim, rejection: Rejection) -> dict:
+    """Bounded, JSON-safe record of a rejected claim. Its fields are untrusted
+    and may have any type; the reason says what was wrong with them."""
+    def clean(value, limit: int) -> str:
+        return value[:limit].encode("utf-8", "replace").decode() if isinstance(value, str) else ""
+
+    citations = claim.citations if isinstance(claim.citations, list) else []
+    return {"claim_id": claim.id, "text": clean(claim.text, _MAX_TEXT),
+            "kind": clean(claim.kind, 80),
+            "reason_code": rejection.code, "reason": rejection.reason,
+            "citations": [clean(cid, _MAX_CITATION_LENGTH)
+                          for cid in citations[:_MAX_CITATIONS] if isinstance(cid, str)]}
 
 
 def verify_all(claims: list[Claim], tool_outputs: dict) -> tuple[list[Claim], list[dict]]:
     shipped, rejected = [], []
     for claim in claims:
-        text, reason = _verified_text(claim, tool_outputs)
-        if reason is None:
+        text, rejection = _verified_text(claim, tool_outputs)
+        if rejection is None:
             shipped.append(replace(claim, text=text))
         else:
-            rejected.append({"claim_id": claim.id, "text": claim.text,
-                             "kind": claim.kind, "reason": reason,
-                             "citations": list(claim.citations)})
+            rejected.append(_rejected_record(claim, rejection))
     return shipped, rejected
 
 
