@@ -6,26 +6,26 @@ from dataclasses import replace
 import pytest
 
 import eval.run_eval as run_eval
-from app import agents
+from app import agents, scenarios
 
 S05_V1_SHA256 = "2dc9cde662abbd58ca590b9aee5695c394acd12e94b2a013c628ca85ae379598"
 IDS = [f"s{n:02d}" for n in range(1, 11)]
 
 
 def _s05(suite):
-    return next(e for e in run_eval.load_suite(suite) if e["scenario"]["id"] == "s05")
+    return next(e for e in scenarios.load_suite(suite) if e["scenario"]["id"] == "s05")
 
 
 def test_original_s05_registration_is_unchanged():
-    with open(f"{run_eval.SCENARIO_DIR}/s05.json", "rb") as f:
+    with open(f"{scenarios.SCENARIO_DIR}/s05.json", "rb") as f:
         assert hashlib.sha256(f.read()).hexdigest() == S05_V1_SHA256
 
 
 def test_each_suite_loads_every_scenario_once():
-    for suite in run_eval.SUITES:
-        assert [e["scenario"]["id"] for e in run_eval.load_suite(suite)] == IDS
-    assert {e["version"] for e in run_eval.load_suite("v1")} == {"v1"}
-    assert [e["source"] for e in run_eval.load_suite("v2") if e["version"] == "v2"] == [
+    for suite in scenarios.SUITES:
+        assert [e["scenario"]["id"] for e in scenarios.load_suite(suite)] == IDS
+    assert {e["version"] for e in scenarios.load_suite("v1")} == {"v1"}
+    assert [e["source"] for e in scenarios.load_suite("v2") if e["version"] == "v2"] == [
         "scenarios/v2/s05.json"]
 
 
@@ -60,7 +60,7 @@ def test_cli_defaults_to_v1_and_names_the_suite(tmp_path, monkeypatch, capsys):
 
 def test_unknown_suite_is_refused():
     with pytest.raises(ValueError, match="unknown suite"):
-        run_eval.load_suite("v3")
+        scenarios.load_suite("v3")
 
 
 @pytest.mark.parametrize("name, change", [
@@ -70,13 +70,13 @@ def test_unknown_suite_is_refused():
     ("s05", {"expectation_version": "v1"}),
 ])
 def test_bad_overrides_are_refused(tmp_path, monkeypatch, name, change):
-    scenarios = tmp_path / "scenarios"
-    (scenarios / "v2").mkdir(parents=True)
-    (scenarios / "s05.json").write_text(json.dumps(_s05("v1")["scenario"]))
-    (scenarios / "v2" / f"{name}.json").write_text(json.dumps({**_s05("v2")["scenario"], **change}))
-    monkeypatch.setattr(run_eval, "SCENARIO_DIR", str(scenarios))
+    root = tmp_path / "scenarios"
+    (root / "v2").mkdir(parents=True)
+    (root / "s05.json").write_text(json.dumps(_s05("v1")["scenario"]))
+    (root / "v2" / f"{name}.json").write_text(json.dumps({**_s05("v2")["scenario"], **change}))
+    monkeypatch.setattr(scenarios, "SCENARIO_DIR", str(root))
     with pytest.raises(ValueError):
-        run_eval.load_suite("v2")
+        scenarios.load_suite("v2")
 
 
 @pytest.mark.parametrize("phrases", [[], ["the database was deleted"]])

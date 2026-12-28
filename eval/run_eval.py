@@ -4,9 +4,7 @@ through the pipeline and measures E1/E2/E5/E6 against EVAL_PLAN thresholds.
 Usage: python -m eval.run_eval --provider stub|openrouter [--suite v1|v2] --out <dir>
 Writes eval_results.json + eval_results.md into <dir>.
 
-Suites select which registered expectations apply. v1 is the original
-pre-registration in scenarios/. v2 is v1 with the files in scenarios/v2/
-replacing the scenarios they name, so each scenario still runs once.
+Suites select which registered expectations apply; see app/scenarios.py.
 """
 from __future__ import annotations
 
@@ -19,46 +17,14 @@ import time
 from app import agents
 from app.llm import get_client
 from app.pipeline import KNOWN_SERVICES, run_incident
+from app.scenarios import SUITES, alert_for, load_suite
 from app.telemetry import TelemetryService
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCENARIO_DIR = os.path.join(ROOT, "scenarios")
-SUITES = ("v1", "v2")
 
 # Each registered false claim, as the structured claim the verifier must reject.
 DECOYS = {
     "tls certificate expired": ("root_cause", ["logs:payments-api"], {"cause": "tls_expiry"}),
 }
 _DECOY_PREFIX = "eval-decoy-"
-
-
-def _read_scenarios(directory: str, version: str) -> dict[str, dict]:
-    found = {}
-    for fname in sorted(f for f in os.listdir(directory) if f.endswith(".json")):
-        path = os.path.join(directory, fname)
-        with open(path) as f:
-            scenario = json.load(f)
-        source = os.path.relpath(path, os.path.dirname(SCENARIO_DIR)).replace(os.sep, "/")
-        if scenario["id"] != fname.removesuffix(".json"):
-            raise ValueError(f"{source}: id {scenario['id']!r} does not match the file name")
-        if scenario.get("expectation_version", "v1") != version:
-            raise ValueError(f"{source}: expected expectation_version {version!r}")
-        found[scenario["id"]] = {"scenario": scenario, "version": version, "source": source}
-    return found
-
-
-def load_suite(suite: str) -> list[dict]:
-    """Scenarios for a suite, one entry per id, each with the version and file
-    its expectations came from."""
-    if suite not in SUITES:
-        raise ValueError(f"unknown suite {suite!r}; choose one of {', '.join(SUITES)}")
-    entries = _read_scenarios(SCENARIO_DIR, "v1")
-    if suite != "v1":
-        for sid, entry in _read_scenarios(os.path.join(SCENARIO_DIR, suite), suite).items():
-            if sid not in entries or entry["scenario"].get("supersedes") != entries[sid]["source"]:
-                raise ValueError(f"{entry['source']}: must supersede the v1 file for {sid!r}")
-            entries[sid] = entry
-    return [entries[sid] for sid in sorted(entries)]
 
 
 def _decoy_claims(scn: dict) -> list[agents.Claim]:
@@ -90,20 +56,6 @@ def _decoy_verdict(decoy: agents.Claim, report: dict) -> dict:
                 and record.get("citations") == decoy.citations)
     return {"claim_id": decoy.id, "text": decoy.text, "shipped": shipped, "rejected": rejected,
             "reason_code": record.get("reason_code"), "reason": record.get("reason")}
-
-
-def _alert_for(scn: dict) -> tuple[dict, bool, str | None]:
-    inp = scn["input"]
-    if inp.get("format") == "raw_log":
-        alert = {"raw": inp.get("raw") or inp.get("raw_log") or inp.get("summary", ""),
-                 "severity": inp.get("severity", "critical")}
-    else:
-        alert = {"service": inp.get("service", "payments-api"),
-                 "severity": inp.get("severity", "critical"),
-                 "signal": inp.get("summary", "")}
-    if inp.get("window") == "first_10_minutes":
-        alert["window"] = ["02:00", "02:10"]
-    return alert, bool(scn.get("inject_failures")), inp.get("failure_point")
 
 
 def _fixture_evidence(window) -> dict:
@@ -140,7 +92,7 @@ def run_suite(provider: str, suite: str = "v1") -> dict:
         scn = entry["scenario"]
         exp = scn["expectations"]
         decoys = _decoy_claims(scn)
-        alert, inject, fp = _alert_for(scn)
+        alert, inject, fp = alert_for(scn)
         t0 = time.monotonic()
         error = None
         try:
