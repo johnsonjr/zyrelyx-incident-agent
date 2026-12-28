@@ -1,5 +1,12 @@
 name: CI
-on: [push]
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -8,5 +15,35 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
       - run: pip install -r requirements.txt
       - run: pytest
+      - name: Deterministic stub eval
+        run: python -m eval.run_eval --provider stub --out results/eval
+      - name: Adversarial breaker
+        run: python -m eval.breaker --out results/breaker
+      - name: Publish results
+        if: always()
+        run: cat results/*/*.md >> "$GITHUB_STEP_SUMMARY"
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start
+        run: docker compose up --build --wait --wait-timeout 90
+      - name: Smoke-check
+        run: python3 scripts/smoke.py --trace-id-file trace-id
+      - name: Recreate the container and check the trace survived
+        run: |
+          docker compose down
+          docker compose up --wait --wait-timeout 90
+          python3 scripts/smoke.py --expect-trace "$(cat trace-id)"
+      - name: Boot without a volume or any settings
+        run: |
+          docker run -d --name bare -p 8081:9090 -e PORT=9090 -e TRACE_DB_PATH=/proc/nope/t.sqlite zyrelyx-incident-agent-app
+          for _ in $(seq 30); do curl -fs localhost:8081/health && break; sleep 1; done
+          python3 scripts/smoke.py http://127.0.0.1:8081
+      - name: Server logs
+        if: failure()
+        run: docker compose logs; docker logs bare || true

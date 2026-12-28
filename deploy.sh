@@ -22,6 +22,7 @@ case "$provider" in
   *) printf 'Unknown provider: %s\n' "$provider" >&2; exit 2 ;;
 esac
 
+# One instance, because traces and run limits live in that instance's SQLite file.
 gcloud run deploy zyrelyx-incident-agent --source . --region us-central1 \
-  --platform managed --allow-unauthenticated --min-instances 0 --max-instances 2 \
+  --platform managed --allow-unauthenticated --min-instances 0 --max-instances 1 \
   --cpu 1 --memory 512Mi --set-env-vars "$variables" "$@"

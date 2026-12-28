@@ -6,3 +6,4 @@ __pycache__/
 evidence/*.tmp
 .DS_Store
 data/
+results/
