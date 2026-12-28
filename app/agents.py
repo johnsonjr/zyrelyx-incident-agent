@@ -1,22 +1,25 @@
-"""Agent steps: triage -> diagnose (tool calls, in pipeline) -> draft ->
-verify -> report. The verifier is deterministic evidence logic: a claim
-ships only if every cited tool output exists AND the claim's stated facts
-match the telemetry values. It behaves identically for stub and live LLM
-drafts, which is the point of the product.
+"""Model-backed agent steps (triage and draft) and the report renderers.
+
+Diagnostic routing lives in routing.py and the deterministic verification
+gate in verifier.py. The report renderers accept verified claims only.
 """
 from __future__ import annotations
 
 import json
-import math
-import re
-from dataclasses import dataclass, field, replace
 
 from .llm import LLMClient, LLMError, Usage
+from .routing import AREAS
+from .verifier import (ROOT_CAUSE, TLS_CAUSE, Claim, valid_claim_container,
+                       verify_all, verify_claim)
+
+__all__ = ["Claim", "verify_all", "verify_claim", "triage", "draft",
+           "build_timeline", "postmortem"]
 
 TRIAGE_SYSTEM = (
     "TRIAGE agent for an incident-response system. Reply with JSON only: "
     '{"severity": "SEV1|SEV2|SEV3", "service": str, "summary": str, '
-    '"suspected_area": str}. No prose outside the JSON.'
+    '"suspected_area": str}. suspected_area picks which telemetry is read '
+    f"first. Use one of {', '.join(AREAS)}, or unknown. No prose outside the JSON."
 )
 
 DRAFT_SYSTEM = (
@@ -36,15 +39,6 @@ DRAFT_SYSTEM = (
     "Cite only output ids present in the evidence. State numbers as the "
     "evidence shows them; unsupported claims will be rejected by a verifier."
 )
-
-@dataclass
-class Claim:
-    id: str
-    text: str
-    kind: str
-    citations: list[str] = field(default_factory=list)
-    facts: dict = field(default_factory=dict)
-
 
 def triage(client: LLMClient, alert: dict) -> tuple[dict, Usage]:
     raw, usage = client.complete_json(TRIAGE_SYSTEM, json.dumps(alert))
@@ -84,205 +78,10 @@ def draft(client: LLMClient, alert: dict, tool_outputs: dict) -> tuple[list[Clai
     for i, entry in enumerate(raw["claims"], 1):
         if not isinstance(entry, dict) or entry.keys() != {"text", "kind", "citations", "facts"}:
             raise LLMError("invalid draft claim envelope")
-        if not _valid_claim_container(entry["text"], entry["kind"], entry["citations"], entry["facts"]):
+        if not valid_claim_container(entry["text"], entry["kind"], entry["citations"], entry["facts"]):
             raise LLMError("invalid draft claim field types")
         claims.append(Claim(id=f"c{i}", **entry))
     return claims, usage
-
-
-METRIC_SOURCES = {
-    "retry_attempts_per_min": "metrics:clients",
-    "checkout_share_pct": "metrics:clients",
-    "pool_active": "metrics:pool",
-    "pool_wait": "metrics:pool",
-    "p99_ms": "metrics:http",
-    "error_rate_5xx_pct": "metrics:http",
-    "requests_per_min": "metrics:http",
-}
-ROOT_SOURCES = {
-    "events:deploys", "logs:checkout-api", "metrics:clients", "metrics:pool",
-}
-ROOT_CAUSE = "retry_storm_pool_saturation"
-FACT_FIELDS = {
-    "deploy": {"service", "version", "time"},
-    "config": {"service", "setting", "value"},
-    "metric_change": {"metric", "from", "to"},
-    "log_pattern": {"service", "pattern", "from_time"},
-    "health": {"service", "status_summary"},
-    "root_cause": {"cause"},
-}
-
-
-def _valid_claim_container(text, kind, citations, facts) -> bool:
-    return (isinstance(text, str) and bool(text.strip()) and len(text) <= 1000
-            and isinstance(kind, str) and isinstance(facts, dict)
-            and isinstance(citations, list) and len(citations) <= 8
-            and all(isinstance(cid, str) and cid and len(cid) <= 80 for cid in citations))
-
-
-def _valid_facts(kind: str, facts: dict) -> bool:
-    if kind not in FACT_FIELDS or facts.keys() != FACT_FIELDS[kind]:
-        return False
-    if kind == "metric_change":
-        return (isinstance(facts["metric"], str) and facts["metric"] in METRIC_SOURCES
-                and all(type(facts[key]) in (int, float) and 0 <= facts[key] <= 1e12
-                        and math.isfinite(facts[key]) for key in ("from", "to")))
-    if not all(isinstance(value, str) and value.strip() and len(value) <= 160
-               for value in facts.values()):
-        return False
-    if "service" in facts and facts["service"] not in {"checkout-api", "payments-api"}:
-        return False
-    if kind == "deploy":
-        return bool(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", facts["version"])
-                    and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]", facts["time"]))
-    if kind == "config":
-        return (facts["setting"] in {"max_retries", "backoff_ms"}
-                and bool(re.fullmatch(r"[0-9]{1,8}", facts["value"])))
-    if kind == "log_pattern":
-        return bool(re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", facts["from_time"])
-                    and facts["pattern"] == facts["pattern"].strip())
-    if kind == "health":
-        return facts["status_summary"] in {"healthy_throughout", "degraded"}
-    return True
-
-
-def _deploy_matches(event: dict, service: str, version: str) -> bool:
-    return (event["service"] == service and event["kind"] == "deploy"
-            and event["msg"].split()[:3] == ["deploy", service, version])
-
-
-def _metric_values(points: list[dict]) -> tuple[float, float] | None:
-    baseline = [p["value"] for p in points if p["ts"][11:16] < "02:08"]
-    later = [p["value"] for p in points if p["ts"][11:16] >= "02:08"]
-    if not baseline or not later:
-        return None
-    return sum(baseline) / len(baseline), max(later)
-
-
-def _required_sources(kind: str, facts: dict) -> set[str]:
-    if kind == "deploy":
-        return {"events:deploys"}
-    if kind == "metric_change":
-        return {METRIC_SOURCES[facts["metric"]]}
-    if kind == "health":
-        return {f"health:{facts['service']}"}
-    if kind in {"config", "log_pattern"}:
-        return {f"logs:{facts['service']}"}
-    return {
-        ROOT_CAUSE: ROOT_SOURCES,
-        "tls_expiry": {"logs:payments-api"},
-        "db_crash": {"metrics:pool"},
-        "traffic_surge": {"metrics:http"},
-    }.get(facts["cause"], set())
-
-
-def _root_cause(cause: str, cited: dict) -> tuple[str | None, str | None]:
-    if cause == "tls_expiry":
-        future_expiry = any("expires in 29 days" in line["msg"]
-                            for line in cited["logs:payments-api"])
-        reason = "no causal evidence of TLS expiry"
-        if future_expiry:
-            reason += " (cited warning says expires in 29 days)"
-        return None, reason
-    if cause != ROOT_CAUSE:
-        return None, "cited telemetry does not establish this root cause"
-
-    deploys = [event["ts"] for event in cited["events:deploys"]
-               if _deploy_matches(event, "checkout-api", "v2.14.0")]
-    settings = [line["ts"] for line in cited["logs:checkout-api"]
-                if line["service"] == "checkout-api"
-                and {"retry_policy", "backoff_ms=0"} <= set(line["msg"].split())]
-    retries = cited["metrics:clients"]["series"].get("retry_attempts_per_min", [])
-    pool = cited["metrics:pool"]["series"].get("pool_active", [])
-    first_retry = min((p["ts"] for p in retries if p["value"] > 1000), default=None)
-    first_full = min((p["ts"] for p in pool if p["value"] >= 40), default=None)
-    retry_baseline = any(p["ts"][11:16] < "02:08" and p["value"] <= 1000 for p in retries)
-    pool_baseline = any(p["ts"][11:16] < "02:08" and p["value"] < 40 for p in pool)
-    if (retry_baseline and pool_baseline and first_retry and first_full
-            and any(deploy <= setting <= first_retry < first_full
-                    for deploy in deploys for setting in settings)):
-        return ("Likely cause: checkout-api v2.14.0 deployed with backoff_ms=0, "
-                "followed by elevated retries and payments-api pool saturation."), None
-    return None, "retry-storm evidence chain is incomplete in the cited telemetry"
-
-
-def _verified_text(claim: Claim, tool_outputs: dict) -> tuple[str | None, str | None]:
-    kind, facts = claim.kind, claim.facts
-    if not _valid_claim_container(claim.text, kind, claim.citations, facts):
-        return None, "invalid claim field types"
-    if not claim.citations:
-        return None, "claim cites no tool output"
-    if len(set(claim.citations)) != len(claim.citations):
-        return None, "duplicate citation"
-    for cid in claim.citations:
-        if cid not in tool_outputs:
-            return None, f"fabricated citation {cid!r}"
-    if not _valid_facts(kind, facts):
-        return None, "invalid or incomplete facts for claim kind"
-
-    required = _required_sources(kind, facts)
-    if set(claim.citations) != required:
-        return None, "citations do not exactly match the evidence required for this claim"
-    cited = {cid: tool_outputs[cid] for cid in claim.citations}
-    if kind == "root_cause":
-        return _root_cause(facts["cause"], cited)
-
-    evidence = next(iter(cited.values()))
-    service = facts.get("service")
-    if kind == "deploy":
-        version, when = facts["version"], facts["time"]
-        if any(_deploy_matches(e, service, version) and e["ts"][11:19] == when
-               for e in evidence):
-            return f"{service} {version} deployed at {when} UTC.", None
-    elif kind == "config":
-        setting = f"{facts['setting']}={facts['value']}"
-        if any(e["service"] == service and setting in e["msg"].split() for e in evidence):
-            return f"{service} logs recorded {setting}.", None
-    elif kind == "metric_change":
-        metric = facts["metric"]
-        values = _metric_values(evidence["series"].get(metric, []))
-        if values is None:
-            return None, "metric requires both baseline and incident samples"
-        baseline, peak = values
-        if (math.isclose(baseline, facts["from"], rel_tol=0.25)
-                and math.isclose(peak, facts["to"], rel_tol=0.13)
-                and (peak > baseline) == (facts["to"] > facts["from"])
-                and (peak < baseline) == (facts["to"] < facts["from"])):
-            return (f"{evidence['service']} {metric}: baseline average {baseline:.4g}, "
-                    f"incident peak {peak:.4g}."), None
-    elif kind == "log_pattern":
-        pattern = facts["pattern"]
-        matches = sorted((e for e in evidence if e["service"] == service
-                          and pattern in e["msg"]), key=lambda e: e["ts"])
-        if matches and matches[0]["ts"][11:16] == facts["from_time"]:
-            first = matches[0]
-            return f"{service} logged {first['msg']!r} at {first['ts'][11:19]} UTC.", None
-    elif kind == "health":
-        samples = [e for e in evidence if e["service"] == service]
-        if samples:
-            unhealthy = [e for e in samples if e["status"] != 200]
-            if not unhealthy and facts["status_summary"] == "healthy_throughout":
-                return f"{service} returned HTTP 200 in all {len(samples)} cited samples.", None
-            if unhealthy and facts["status_summary"] == "degraded":
-                return f"{service} returned non-200 status in {len(unhealthy)} of {len(samples)} cited health samples.", None
-    return None, "cited telemetry does not support the stated facts"
-
-
-def verify_claim(claim: Claim, tool_outputs: dict) -> str | None:
-    """Check whether the structured claim has support in its citations."""
-    return _verified_text(claim, tool_outputs)[1]
-
-
-def verify_all(claims: list[Claim], tool_outputs: dict) -> tuple[list[Claim], list[dict]]:
-    shipped, rejected = [], []
-    for claim in claims:
-        text, reason = _verified_text(claim, tool_outputs)
-        if reason is None:
-            shipped.append(replace(claim, text=text))
-        else:
-            rejected.append({"claim_id": claim.id, "text": claim.text,
-                             "kind": claim.kind, "reason": reason})
-    return shipped, rejected
 
 
 def build_timeline(shipped: list[Claim]) -> list[dict]:
@@ -302,4 +101,7 @@ def postmortem(shipped: list[Claim]) -> str:
         lines += ["Suggested actions", "- Restore retry backoff.",
                   "- Alert on connection pool saturation.",
                   "- Review retry-policy changes before deployment."]
+    if any(c.kind == "root_cause" and c.facts["cause"] == TLS_CAUSE for c in shipped):
+        lines += ["Suggested actions", "- Renew the expired certificate.",
+                  "- Alert well before certificate expiry."]
     return "\n".join(lines)

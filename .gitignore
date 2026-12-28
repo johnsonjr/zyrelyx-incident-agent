@@ -5,3 +5,4 @@ __pycache__/
 .env
 evidence/*.tmp
 .DS_Store
+data/

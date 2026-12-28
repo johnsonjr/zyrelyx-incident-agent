@@ -10,12 +10,18 @@ Scenario: "Retry storm drowns the payments DB pool"
   blow up, while payments-db itself stays healthy and total request volume
   stays flat. A decoy WARN about a TLS cert expiring *in 29 days* is planted
   in the payments-api logs.
+
+INC-002-payments-tls-expiry is its counterfactual twin. The alert looks the
+same (latency and 5xx blow up at 02:12), but here the certificate really does
+expire, retries stay flat and nothing was deployed. It exists to show that the
+verifier follows evidence: the TLS claim it rejects in INC-001 ships here.
 """
 from __future__ import annotations
 
 import copy
 
 SCENARIO_ID = "INC-001-payments-pool"
+TWIN_ID = "INC-002-payments-tls-expiry"
 DAY = "2026-12-03"
 
 
@@ -115,8 +121,53 @@ _METRICS = {
         "checkout_share_pct": _series(_SHARE)}},
 }
 
-_LOGS = _build_logs()
-_HEALTH = _build_health()
+
+
+def _twin_logs() -> dict[str, list[dict]]:
+    def line(hhmm, ss, service, level, msg):
+        return {"ts": _ts(hhmm, ss), "service": service, "level": level, "msg": msg}
+
+    payments = [
+        line("01:52", 0, "payments-api", "WARN",
+             "TLS certificate for payments-db expires in 19 minutes"),
+        line("02:07", 5, "payments-api", "INFO",
+             "request completed route=/charge status=200 ms=204"),
+        line("02:11", 30, "payments-api", "WARN", "TLS certificate for payments-db expired"),
+    ]
+    payments += [line(f"02:{minute:02d}", second, "payments-api", "ERROR",
+                      "TLS handshake failed: certificate expired")
+                 for minute in range(12, 30) for second in range(5, 60, 10)]
+    checkout = [line("02:15", 30, "checkout-api", "INFO",
+                     "request completed route=/checkout status=200 ms=231")]
+    return {"payments-api": payments, "checkout-api": checkout}
+
+
+def _twin_health() -> dict[str, list[dict]]:
+    out = _build_health()
+    for sample in out["payments-api"]:
+        if sample["status"] != 200:
+            sample["detail"] = {"db": "tls handshake failed"}
+    return out
+
+
+_TWIN_METRICS = {
+    "metrics:pool": {"service": "payments-api", "series": {
+        "pool_active": _series([11, 12, 13, 12, 11, 13, 12, 12, 13, 12, 11, 12] + [0] * 19),
+        "pool_wait": _series([0] * 31),
+        "db_cpu_pct": _series(_DB_CPU[:12] + [4] * 19)}},
+    "metrics:http": _METRICS["metrics:http"],
+    "metrics:clients": {"service": "payments-api", "series": {
+        "retry_attempts_per_min": _series(_RETRIES[:8] + [41, 43, 40, 42] + [44] * 19),
+        "checkout_share_pct": _series([22] * 31)}},
+}
+
+_FIXTURES = {
+    SCENARIO_ID: {"metrics": _METRICS, "logs": _build_logs(), "health": _build_health(),
+                  "events": _EVENTS},
+    TWIN_ID: {"metrics": _TWIN_METRICS, "logs": _twin_logs(), "health": _twin_health(),
+              "events": _EVENTS[:1]},
+}
+INCIDENTS = tuple(_FIXTURES)
 
 
 def _in_window(ts: str, window) -> bool:
@@ -139,7 +190,9 @@ class TelemetryService:
                   "metrics:http", "metrics:clients", "logs:payments-api",
                   "logs:checkout-api", "events:deploys"]
 
-    def __init__(self, inject: bool = False, failure_point: str | None = None):
+    def __init__(self, inject: bool = False, failure_point: str | None = None,
+                 incident: str = SCENARIO_ID):
+        self._fixture = _FIXTURES[incident]
         self.inject = inject
         self.failure_point = failure_point
         self._failed: set[str] = set()
@@ -154,13 +207,13 @@ class TelemetryService:
 
     def get_health(self, service: str, window=None) -> tuple[str, list]:
         oid = f"health:{service}"
-        data = [e for e in _HEALTH.get(service, []) if _in_window(e["ts"], window)]
+        data = [e for e in self._fixture["health"].get(service, []) if _in_window(e["ts"], window)]
         return oid, copy.deepcopy(data)
 
     def get_all_metrics(self, window=None) -> dict:
         self._maybe_fail("metrics", 429)
         out = {}
-        for oid, payload in _METRICS.items():
+        for oid, payload in self._fixture["metrics"].items():
             series = {name: [p for p in points if _in_window(p["ts"], window)]
                       for name, points in payload["series"].items()}
             out[oid] = {"service": payload["service"], "series": series}
@@ -169,10 +222,10 @@ class TelemetryService:
     def get_logs(self, service: str, level: str | None = None, window=None) -> tuple[str, list]:
         self._maybe_fail("logs", 500)
         oid = f"logs:{service}"
-        data = [e for e in _LOGS.get(service, [])
+        data = [e for e in self._fixture["logs"].get(service, [])
                 if _in_window(e["ts"], window) and (level is None or e["level"] == level)]
         return oid, copy.deepcopy(data)
 
     def get_events(self, window=None) -> tuple[str, list]:
-        data = [e for e in _EVENTS if _in_window(e["ts"], window)]
+        data = [e for e in self._fixture["events"] if _in_window(e["ts"], window)]
         return "events:deploys", copy.deepcopy(data)

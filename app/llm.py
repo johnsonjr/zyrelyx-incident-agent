@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import http.client
 import json
-import os
+import math
 import re
 import urllib.request
 from dataclasses import dataclass
+
+from . import settings
 
 
 class LLMError(Exception):
@@ -34,14 +36,44 @@ class Usage:
         self.cost_usd += other.cost_usd
 
 
+def _reject_constant(value: str):
+    raise ValueError(f"invalid JSON constant {value}")
+
+
+def _finite_float(value: str) -> float:
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError("number is not finite")
+    return result
+
+
+def strict_loads(text: str | bytes):
+    """json.loads that only accepts values the API can send back out: finite
+    numbers, encodable text and modest nesting. Raises ValueError otherwise."""
+    try:
+        data = json.loads(text, parse_constant=_reject_constant, parse_float=_finite_float)
+    except RecursionError as e:
+        raise ValueError("JSON is nested too deeply") from e
+    level = [data]
+    for _ in range(20):
+        level = [v for node in level if isinstance(node, (dict, list))
+                 for v in (node.values() if isinstance(node, dict) else node)]
+        if not level:
+            break
+    else:
+        raise ValueError("JSON is nested too deeply")
+    json.dumps(data, ensure_ascii=False).encode("utf-8")
+    return data
+
+
 def parse_json(text: str) -> dict:
     if not isinstance(text, str):
         raise LLMError("provider content must be a string")
     t = re.sub(r"^```(?:json)?\s*", "", text.strip())
     t = re.sub(r"\s*```$", "", t)
     try:
-        data = json.loads(t)
-    except (ValueError, RecursionError) as e:
+        data = strict_loads(t)
+    except ValueError as e:
         raise LLMError("invalid JSON in provider reply") from e
     if not isinstance(data, dict):
         raise LLMError("provider reply must be a JSON object")
@@ -135,8 +167,8 @@ class OpenRouterLLM(LLMClient):
     name = "openrouter"
 
     def __init__(self, model: str | None = None):
-        self.model = model or os.environ.get("LLM_MODEL", "anthropic/claude-haiku-4.5")
-        self.key = os.environ.get("OPENROUTER_API_KEY", "")
+        self.model = model or settings.text("LLM_MODEL", "anthropic/claude-haiku-4.5")
+        self.key = settings.text("OPENROUTER_API_KEY")
         if not self.key:
             raise LLMError("OPENROUTER_API_KEY is not set")
 
@@ -171,8 +203,8 @@ class AnthropicLLM(LLMClient):
     name = "anthropic"
 
     def __init__(self, model: str | None = None):
-        self.model = model or os.environ.get("LLM_MODEL", "claude-haiku-5-5")
-        self.key = os.environ.get("ANTHROPIC_API_KEY", "")
+        self.model = model or settings.text("LLM_MODEL", "claude-haiku-5-5")
+        self.key = settings.text("ANTHROPIC_API_KEY")
         if not self.key:
             raise LLMError("ANTHROPIC_API_KEY is not set")
 
@@ -201,7 +233,7 @@ class AnthropicLLM(LLMClient):
 
 
 def get_client(provider: str | None = None) -> LLMClient:
-    p = (provider or os.environ.get("LLM_PROVIDER", "stub")).lower()
+    p = (provider or settings.provider()).lower()
     if p == "openrouter":
         return OpenRouterLLM()
     if p == "anthropic":
