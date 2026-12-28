@@ -164,7 +164,7 @@ class TelemetryService:
             series = {name: [p for p in points if _in_window(p["ts"], window)]
                       for name, points in payload["series"].items()}
             out[oid] = {"service": payload["service"], "series": series}
-        return out
+        return copy.deepcopy(out)
 
     def get_logs(self, service: str, level: str | None = None, window=None) -> tuple[str, list]:
         self._maybe_fail("logs", 500)

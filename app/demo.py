@@ -14,7 +14,6 @@ import html
 import json
 
 from .agents import Claim
-from .telemetry import TelemetryService
 
 # Three false claims, one per failure mode the verifier exists to catch:
 # a wrong root cause the telemetry contradicts, a citation to a tool
@@ -34,27 +33,10 @@ FALSE_CLAIMS = [
 ]
 
 
-def collect_tool_outputs() -> dict:
-    """All synthetic tool outputs for the scripted incident, gathered the
-    same way the pipeline's diagnostic step gathers them (no failure
-    injection). Telemetry is deterministic, so these are the outputs the
-    verifier checked."""
-    telemetry = TelemetryService()
-    outputs: dict = {}
-    for service in ("payments-api", "checkout-api"):
-        for getter in (telemetry.get_health, telemetry.get_logs):
-            oid, data = getter(service)
-            outputs[oid] = data
-    outputs.update(telemetry.get_all_metrics())
-    oid, data = telemetry.get_events()
-    outputs[oid] = data
-    return outputs
-
-
 def _excerpt(outputs: dict, cid: str) -> str:
     if cid not in outputs:
-        return "no such tool output exists — the citation itself is fabricated"
-    text = json.dumps(outputs[cid], default=str)
+        return "no such tool output exists in this run — nothing backs this citation"
+    text = json.dumps(outputs[cid])
     return text if len(text) <= 240 else text[:237] + "..."
 
 
@@ -62,23 +44,42 @@ def _esc(value) -> str:
     return html.escape(str(value), quote=True)
 
 
+def _evidence_id(cid: str) -> str:
+    return _esc(f"evidence-{cid}")
+
+
+def _citation_row(outputs: dict, cid: str) -> str:
+    label = f"<code>{_esc(cid)}</code>"
+    if cid in outputs:
+        label = f'<a href="#{_evidence_id(cid)}">{label}</a>'
+    return f"<li>{label}: {_esc(_excerpt(outputs, cid))}</li>"
+
+
+def _evidence_section(outputs: dict) -> str:
+    # The id sits on the <pre> inside <details>, so following a citation link
+    # opens the collapsed block without any script.
+    return "".join(
+        f"<details><summary><code>{_esc(cid)}</code></summary>"
+        f'<pre class="evidence" id="{_evidence_id(cid)}">'
+        f"{_esc(json.dumps(payload, indent=2))}</pre></details>"
+        for cid, payload in outputs.items()) or "<p>none — no tool output was captured</p>"
+
+
 def _claim_row(claim: dict, outputs: dict, *, rejected: bool) -> str:
-    citations = claim.get("citations") or []
-    cites = "".join(f"<li><code>{_esc(cid)}</code></li>" for cid in citations)
+    evidence = "".join(_citation_row(outputs, cid) for cid in claim["citations"])
     if rejected:
-        evidence = "".join(
-            f"<li><code>{_esc(cid)}</code>: {_esc(_excerpt(outputs, cid))}</li>"
-            for cid in citations) or "<li>no evidence cited</li>"
+        evidence = evidence or "<li>no usable citation</li>"
         return (
             '<article class="claim rejected">'
-            f"<p class=\"claim-text\">{_esc(claim['text'])}</p>"
-            f"<p><b>Verifier reason:</b> {_esc(claim.get('reason', ''))}</p>"
+            f"<p class=\"claim-text\">{_esc(claim['text'] or '(no readable claim text)')}</p>"
+            f"<p><b>Verifier reason:</b> {_esc(claim['reason'])} "
+            f"<code>{_esc(claim['reason_code'])}</code></p>"
             f"<p><b>Evidence checked:</b></p><ul>{evidence}</ul>"
             "</article>")
     return (
         '<article class="claim shipped">'
         f"<p class=\"claim-text\">{_esc(claim['text'])}</p>"
-        f"<p><b>Cites:</b></p><ul>{cites}</ul>"
+        f"<p><b>Evidence checked:</b></p><ul>{evidence}</ul>"
         "</article>")
 
 
@@ -94,6 +95,9 @@ body {{ font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 1100px
 .rejected {{ border-left: 6px solid #b42318; background: #fdf3f2; }}
 .claim-text {{ font-weight: 600; }}
 pre {{ white-space: pre-wrap; background: #f6f8fa; padding: 1rem; border-radius: 6px; }}
+pre.evidence {{ max-height: 24rem; overflow: auto; }}
+pre.evidence:target {{ outline: 3px solid #d6a419; }}
+li {{ overflow-wrap: anywhere; }}
 code {{ background: #f0f0f0; padding: 0 .25rem; }}
 </style></head>
 <body>
@@ -122,14 +126,18 @@ in {wall}s (provider: {provider}, model: {model}).</p>
 <ul>{timeline}</ul>
 <h2>Postmortem draft</h2>
 <pre>{postmortem}</pre>
+<h2>Evidence captured in this run</h2>
+<p>The exact tool outputs the verifier checked, unedited. Citations above link here.</p>
+{evidence}
 </body></html>"""
 
 
 def render_demo_page(report: dict, *, injected: bool) -> str:
     """Render a pipeline report as the judge-facing demo page: shipped
     claims beside rejected claims, each rejection with the verifier's
-    reason and the evidence it checked."""
-    outputs = collect_tool_outputs()
+    reason and the evidence it checked. All evidence shown comes from the
+    report itself; nothing is collected again here."""
+    outputs = report["tool_outputs"]
     shipped = report.get("claims_shipped", [])
     rejected = report.get("claims_rejected", [])
     injected_banner = ""
@@ -167,4 +175,5 @@ def render_demo_page(report: dict, *, injected: bool) -> str:
                  or "<p>none — every drafted claim was supported</p>",
         timeline=timeline,
         postmortem=_esc(report.get("postmortem", "")),
+        evidence=_evidence_section(outputs),
     )
