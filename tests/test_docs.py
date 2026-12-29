@@ -12,7 +12,7 @@ DOCS = sorted(p for p in ROOT.rglob("*.md")
 HISTORICAL = {"CODEX_QA_REPORT.md", "RECORDING_NOTES.md"}
 STALE = re.compile(
     r"Dec(?:ember)? 1\s*[–-]\s*7\b|sprint window|feature/judge-demo|qa/remediation-sprint"
-    r"|run\.app|silicon-bivouac|My First Project|has NOT been run yet|pending an authorized"
+    r"|run\.app|johnons-macbook|silicon-bivouac|My First Project|has NOT been run yet|pending an authorized"
     r"|\b30 of 30\b|\b30 current tests\b")
 
 
@@ -44,6 +44,22 @@ def test_window_backup_and_license_agree(name):
     assert "Dec 1–31, 2026" in text and "backup/submitted-v1-2026-12-05" in text
     assert "Apache License 2.0 (Apache-2.0)" in text and "LICENSE" in text
     assert "Apache License" in _text("LICENSE")[:200]
+
+
+def test_judges_can_find_the_live_demo():
+    for name in ("README.md", "DEVPOST_STORY.md"):
+        assert "https://zyrelyx-demo.tailfd8ca3.ts.net" in _text(name)[:900], name
+    for name in ("DEVPOST_READINESS.md", "DEMO_SCRIPT.md", "docs/LOCAL_HOSTING.md", "evidence/DEPLOYMENT.md"):
+        assert "https://zyrelyx-demo.tailfd8ca3.ts.net" in _text(name), name
+
+
+def test_the_docs_say_what_is_planted_and_what_the_old_video_shows():
+    story, readme = (" ".join(_text(name).split()) for name in ("DEVPOST_STORY.md", "README.md"))
+    assert "deterministic stub, not a live model" in story.split("## The problem")[0]
+    assert "deterministic stub, not a model" in readme.split("## Links")[0]
+    for text in (story, readme):
+        for mention in re.finditer(r"demo/demo-video\.mp4", text):
+            assert "v1 recording" in text[mention.start() - 60:mention.start()]
 
 
 def test_every_pinned_package_is_credited():

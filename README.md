@@ -7,21 +7,25 @@ The report renders factual text from those checked facts and observations.
 The timeline and postmortem use the verified claims. Suggested remediation is
 labeled separately, and triage is a preliminary model assessment.
 
+**Try it live, no login: https://zyrelyx-demo.tailfd8ca3.ts.net**
+
 The demo fixture models a retry storm that saturates the payments API's
-connection pool. It includes a certificate warning as a decoy. The stub
-provider proposes this false cause so the rejection is visible during a run.
+connection pool. It includes a certificate warning as a decoy. The demo runs a
+deterministic stub, not a model: it always drafts the same twelve claims, three
+of them false on purpose, so a rejection is visible in every run.
 
 ## Links
 
+- **Live demo:** https://zyrelyx-demo.tailfd8ca3.ts.net. It is this repository's
+  container on one Mac, shared through a free tunnel, and stays up for judging
+  through Jan 8, 2027. If it doesn't answer, one command below starts the same
+  thing locally. See [Local hosting](docs/LOCAL_HOSTING.md).
 - **Repo:** https://github.com/johnsonjr/zyrelyx-incident-agent
-- **Judge access:** start the workspace yourself with one command, below. For
-  judging, Jan 1–8, 2027, the same container is shared from a Mac through a free
-  tunnel, and its address goes on the Devpost page. Hosting costs $0. See
-  [Local hosting](docs/LOCAL_HOSTING.md).
-- **Demo video:** `demo/demo-video.mp4` (179s, narrated, captioned). It shows
-  the first version, v1. Production notes are in `evidence/RECORDING_NOTES.md`.
 - **Measurements:** [v2 on the free stub](evidence/v2/), and
   [v1 on a live model](evidence/eval_results_live_remediated.md).
+- **v1 recording, for history:** `demo/demo-video.mp4` shows the first version on
+  a live model. It is not the v2 demo and does not show the workspace described
+  here. The v2 video belongs on the Devpost page.
 - **QA status:** see [the QA checkpoint](.qa/CHECKPOINT.md).
 
 ## What v2 adds
@@ -29,11 +33,13 @@ provider proposes this false cause so the rejection is visible during a run.
 - **Judge workspace.** Pick an incident, add false claims and compare claimed
   with observed values beside the evidence that decided each one.
 - **Counterfactual notes.** Every rejected claim says what would have to be true
-  for it to ship.
+  for it to ship, or that the verifier has no check that could confirm it.
 - **Adaptive tool routing.** The alert picks the first tools, and the evidence
   decides which others run. Skipped tools are listed with the reason.
 - **Fail-closed verifier.** Malformed claims are rejected with a reason and never
   stop a run.
+- **An independent answer key.** `eval/oracle.py` tests the verifier against
+  claims it labels itself, and counts wrong rejections as well as wrong approvals.
 - **Versioned expectations.** `--suite v2` corrects the one wrong `s05`
   expectation. The original files are unchanged and still run as `--suite v1`.
 - **Durable state.** Traces and run limits are kept in SQLite (WAL mode) and
@@ -60,14 +66,30 @@ tool". The results page shows:
 - each claim's claimed values beside the observed ones, with the reason for
   every rejection
 - what would have to be true for each rejected claim to ship, such as the
-  number, log line or deploy the evidence would need
+  number, log line or deploy the evidence would need, if anything would
 - the exact lines of captured evidence that decided it
 - each pipeline stage, with its timing and counts from that run
 
 Workspace and `/demo/*` runs always use the deterministic stub, whatever
 `LLM_PROVIDER` is set to, so they make no paid API calls. A claim you inject is
-treated like any other: if the evidence supports it, it ships, in wording taken
-from the evidence.
+treated like any other: if the evidence supports its values, it ships, in wording
+taken from the evidence. The verifier compares values and never reads the
+sentence, so your own wording is not checked and never reaches the report.
+
+## Limits
+
+- **Everything is synthetic.** There is one incident fixture and no connector to a
+  real monitoring system. Routing keywords and limits are tuned to it.
+- **v2 has not run on a live model.** The live numbers are from v1, on Dec 5, 2026.
+- **The verifier can confirm one root cause**, the retry storm. TLS expiry, a
+  database crash and a traffic surge are always rejected, whatever the evidence.
+- **Strictness costs true claims.** A claim must cite exactly the sources its kind
+  needs. A true claim that cites one source too many is rejected.
+- **Numbers have a tolerance.** A peak can be up to 13% low or 15% high, and a start
+  up to 25% low or 33% high. The report text prints the observed number, while
+  `facts` in the JSON keeps the claimed one.
+- **One Mac hosts the demo.** Run limits are counted per server, and `/traces` shows
+  every visitor's recent runs.
 
 ## Status
 
@@ -145,6 +167,21 @@ in `evidence/s05_root_cause.md`. Each report names the suite and the version
 used for every scenario. In both suites the harness adds the registered false
 claims to every run, and the suite fails if any of them ships or is missing
 from the rejected claims.
+
+Check the verifier against an answer key it did not write (no API calls):
+
+```bash
+.venv/bin/python -m eval.oracle --out /tmp/oracle
+```
+
+The scenario evals re-check shipped claims with the verifier itself, so they can't
+show that it is right. This one builds 99 seeded variants of the incident, some
+with a broken causal chain, and works out from the raw records which claims are
+true. In the recorded run, 0 of 4,780 false claims shipped and 0 of 1,520 true ones
+were rejected. All 1,540 true claims with one citation too many or too few were
+rejected too, which is the cost of the exact-citation rule. The variants and claims
+are generated, so this says nothing about real telemetry. See
+[the full report](evidence/v2/oracle.md).
 
 Measure stub latency (no API calls):
 

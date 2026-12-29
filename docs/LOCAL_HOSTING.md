@@ -63,6 +63,8 @@ stored.
 
 ## Share it with judges, Jan 1–8
 
+The current public address is https://zyrelyx-demo.tailfd8ca3.ts.net.
+
 The app listens only on the Mac itself, so run the tunnel on the Mac too.
 Anyone with the link can use the workspace and read `/traces`. Everything there
 is synthetic, but judges should not type private text into it.
@@ -75,6 +77,9 @@ The address stays the same all week, on a free Tailscale account.
 tailscale funnel --bg 8080
 tailscale funnel status      # shows the https://<machine>.<tailnet>.ts.net address
 ```
+
+Renaming the machine changes the address. After a rename, run the first command
+again, then the smoke check against the new address.
 
 The first run may ask you to approve Funnel and HTTPS for your account. If the
 `tailscale` command is missing, turn on the command line tool in the Tailscale

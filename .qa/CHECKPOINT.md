@@ -2,40 +2,44 @@
 
 ## Current state: v2 (Dec 29, 2026)
 
-- The v2 rebuild is on `cursor/rebuild-v2-polish-09f6`, in
+- The v2 rebuild was merged to `main` in
   [pull request #1](https://github.com/johnsonjr/zyrelyx-incident-agent/pull/1).
   [BRANCH_NOTES.md](../BRANCH_NOTES.md) lists its changes.
-- Protections for the public tunnel were added after that: container caps,
-  security headers, request and body limits, and no public API pages. See
-  [Protections](../docs/LOCAL_HOSTING.md#protections).
+- Protections for the public tunnel were merged in
+  [pull request #3](https://github.com/johnsonjr/zyrelyx-incident-agent/pull/3):
+  container caps, security headers, request and body limits, and no public API
+  pages. See [Protections](../docs/LOCAL_HOSTING.md#protections).
+- It is live at https://zyrelyx-demo.tailfd8ca3.ts.net, from a Mac through
+  Tailscale Funnel.
 - v1 is preserved on `backup/submitted-v1-2026-12-05`.
 - Everything below ran on the deterministic stub, at $0. CI repeats it on every
   pull request update.
 
 | Check | Result |
 | --- | --- |
-| `python -m pytest` | 480 passed, 0 failed |
+| `python -m pytest` | 508 passed, 0 failed |
 | `python -m eval.run_eval --provider stub --suite v2` | [10 of 10 scenarios](../evidence/v2/eval_suite_v2.md) |
 | `python -m eval.run_eval --provider stub --suite v1` | [9 of 10](../evidence/v2/eval_suite_v1.md), `s05` fails as registered |
 | `python -m eval.breaker` | [Failures absorbed, 10 of 10 false claims caught](../evidence/v2/breaker_results.md) |
+| `python -m eval.oracle` | [0 of 4,780 false claims shipped, 0 of 1,520 true claims rejected](../evidence/v2/oracle.md) |
 | `python -m eval.bench_latency` | [Normal runs p95 4.46 ms, tool-failure runs p95 210.10 ms](../evidence/v2/bench_latency.md) |
 | Compose stack and `scripts/smoke_check.py` | Healthy, 4 of 4 checks |
 
 ## Readiness
 
-**CONDITIONAL GO** for v2 in stub mode. Still open: hosting on the real Mac
-through the public tunnel, merging to `main`, and the Devpost submission. The
-last two need authorization.
+**CONDITIONAL GO** for v2 in stub mode. Still open: the v2 video, confirming
+eligibility, and the Devpost submission. All three need JJ.
 
 ## Remaining risks
 
 - QA-007. Run starts are limited through SQLite and survive restarts. Concurrency is capped per server process, and separate instances with separate disks keep separate counts.
 - QA-008. Explicit `diagnostic_scope=health` selects health and metrics. `full` selects every tool. The default is now adaptive: the alert picks the first tools and the evidence widens from there. Its limits and keywords are tuned to the fixture, and true claims about a skipped source are rejected as not collected.
-- QA-009. v2 is hosted with Compose and a free tunnel. The stack is checked on AMD64 and its ARM64 image under emulation, but OrbStack on a real Mac and the public tunnel are not tested yet. v1's Cloud Run service no longer responds. See the [hosting record](../evidence/DEPLOYMENT.md).
+- QA-009. v2 is hosted with Compose and a free tunnel. It passed its checks on the Mac and through the public address on Dec 28, 2026, but one Mac is the only host and has not been tested for a week of uptime. v1's Cloud Run service no longer responds. See the [hosting record](../evidence/DEPLOYMENT.md).
 - Each visitor can start 30 runs per minute, but four or more addresses together can use up the shared 120. Enough runs push out older traces.
 - v2 has not been run on a live model. The published live metrics are from v1.
 - QA-012. With `TRACE_DB_PATH` set, traces are stored in SQLite and survive locks and restarts. Without it, they last only as long as the process.
-- The diagnostics and verifier were validated on synthetic fixture telemetry and the supported claim types.
+- The diagnostics and verifier were validated on synthetic fixture telemetry and the supported claim types. The verifier can confirm one root cause.
+- The exact-citation rule rejects true claims that cite one source too many or too few: 1,540 of 1,540 in the answer-key run. How often a live model does that is not known.
 - `--suite v1` keeps the historical `s05` mismatch. `--suite v2` corrects that one expectation. The thresholds are the original ones in both.
 
 ## v1 remediation log (Dec 5, 2026)

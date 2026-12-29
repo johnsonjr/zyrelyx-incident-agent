@@ -1,8 +1,9 @@
 # Demo script: Verified Incident Response v2
 
 **Video:** 180 seconds at most, one screen recording of the judge workspace.
-**Record against:** the Compose stack, at `http://127.0.0.1:8080` or its tunnel
-address. Start it with `docker compose up --build --detach --wait`.
+**Record against:** https://zyrelyx-demo.tailfd8ca3.ts.net, or the same Compose
+stack at `http://127.0.0.1:8080`. Start it with
+`docker compose up --build --detach --wait`.
 
 The existing `demo/demo-video.mp4` shows v1 on a live model. This script replaces
 the one it was made from; `evidence/RECORDING_NOTES.md` covers that recording.
@@ -23,6 +24,7 @@ the one it was made from; `evidence/RECORDING_NOTES.md` covers that recording.
 | 3,920 against 500 | Observed and claimed retry peak | The `demo-wrongnum` card |
 | 10 of 10 | Scenarios passing the corrected suite | [Suite v2](evidence/v2/eval_suite_v2.md) |
 | 9 of 10 | Scenarios passing the original suite | [Suite v1](evidence/v2/eval_suite_v1.md) |
+| 0 of 4,780 | False claims that shipped, against an independent answer key | [Answer key report](evidence/v2/oracle.md) |
 | 4.46 ms | p95 run time, in process, over 100 runs | [Latency report](evidence/v2/bench_latency.md) |
 
 ## Beat 1: the problem (0:00–0:20)
@@ -45,7 +47,7 @@ the one it was made from; `evidence/RECORDING_NOTES.md` covers that recording.
    wrong-number card and its chart.
 
 > "I'll add three false claims to the draft. All three are rejected, along with
-> three mistakes the stub drafted itself. The certificate claim cites a real log
+> three mistakes planted in the stub's own draft. The certificate claim cites a real log
 > line, but that line says it expires in twenty-nine days. This one says retries
 > peaked at five hundred a minute. The evidence says three thousand, nine hundred
 > and twenty."
@@ -88,16 +90,17 @@ evidence.
 `evidence/v2/bench_latency.md`.
 
 > "On the free stub, ten of ten scenarios pass, and every planted false claim is
-> rejected. Under our original expectations it's nine of ten, and we publish that
+> rejected. Against a separate answer key, none of four thousand, seven hundred and
+> eighty false claims shipped. Under our original expectations it's nine of ten, and we publish that
 > miss. Ninety-five percent of normal runs finish within four and a half
 > milliseconds, because there's no model call in them."
 
 ## Beat 7: close (2:48–3:00)
 
-**On screen:** the README's `docker compose up --build` command.
+**On screen:** the README's live link and its `docker compose up --build` command.
 
-> "One command runs it, free, on your own machine. Try to get a false claim past
-> it."
+> "It's live at the link below, and one command runs it on your own machine. Try to
+> get a false claim past it."
 
 ## Before recording
 

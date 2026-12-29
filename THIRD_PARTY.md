@@ -55,6 +55,27 @@ Versions are pinned in `requirements-dev.txt`. The image does not contain them.
 | pluggy | MIT | Installed with the packages above |
 | Pygments | BSD-2-Clause | Installed with the packages above |
 
+## Hosting, CI and media tools
+
+None of these are in the application or its image.
+
+| Tool | Terms | Used for |
+|---|---|---|
+| Docker and Compose | Apache-2.0 (engine) | Building and running the container |
+| OrbStack | Commercial, free for personal use | Runs the container on the Mac that hosts the demo |
+| Tailscale Funnel | Commercial service, free plan | Public address of the demo |
+| GitHub Actions | Commercial service | CI, with `actions/checkout`, `actions/setup-python` (MIT), `docker/setup-qemu-action` and `docker/setup-buildx-action` (Apache-2.0) |
+| Playwright | Apache-2.0 | Browser control for the v1 recording |
+| ffmpeg | LGPL-2.1-or-later or GPL-2.0-or-later, depending on the build | Assembling the v1 recording |
+| Piper, voice `en_US-amy-low` | MIT for Piper; the voice has its own model card | Synthetic narration in the v1 recording |
+
+## AI coding tools
+
+| Tool | Used for |
+|---|---|
+| Cursor agents | Wrote much of v2's code, tests and docs under JJ's direction. Their commits are authored as "Cursor Agent" |
+| OpenAI Codex | Audited the published v1 repository. See [CODEX_QA_REPORT.md](CODEX_QA_REPORT.md) |
+
 ## External services
 
 | Service | Terms | Used for |
