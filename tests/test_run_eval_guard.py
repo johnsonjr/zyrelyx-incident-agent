@@ -6,14 +6,12 @@ from app.routing import no_telemetry
 
 def _empty_report(alert):
     return {"claims_shipped": [], "claims_rejected": [],
-            "degraded_mode": None, "tool_outputs": {},
+            "degraded_mode": None, "tool_outputs": {}, "outcome": "insufficient_evidence",
             "routing_decisions": no_telemetry("adaptive")}
 
 
 def test_zero_shipped_claims_fails_e1(monkeypatch):
-    monkeypatch.setattr(run_eval, "run_incident",
-                        lambda alert, client=None, inject=False,
-                        failure_point=None, extra_claims=None: _empty_report(alert))
+    monkeypatch.setattr(run_eval, "run_incident", lambda alert, **options: _empty_report(alert))
     data = run_eval.run_suite("stub")
     assert data["claims_total_shipped"] == 0
     assert data["metrics"]["E1_citation_rate"] == 0.0

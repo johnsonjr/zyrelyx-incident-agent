@@ -33,9 +33,9 @@ def test_ci_never_hides_a_failure():
 
 
 def test_every_gate_is_present():
-    for command in ("python -m pytest", "eval.run_eval --provider stub --suite v2",
-                    "eval.run_eval --provider stub --suite v1", "eval.breaker", "eval.oracle",
-                    "eval.bench_latency"):
+    for command in ("python -m pytest", "eval.run_eval --provider stub --suite v3",
+                    "eval.run_eval --provider stub --suite v2", "eval.run_eval --provider stub --suite v1",
+                    "eval.breaker", "eval.oracle", "eval.bench_latency"):
         assert command in _commands("test")
     for command in ("docker compose up --build --detach --wait", "scripts/smoke_check.py",
                     "/traces/$trace_id", "docker compose down --volumes", "--platform linux/arm64"):

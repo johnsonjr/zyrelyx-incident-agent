@@ -38,6 +38,8 @@ jobs:
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest
+      - name: Stub eval, suite v3 (four incidents)
+        run: python -m eval.run_eval --provider stub --suite v3 --out /tmp/ci-eval/v3
       - name: Stub eval, suite v2
         run: python -m eval.run_eval --provider stub --suite v2 --out /tmp/ci-eval/v2
       - name: Stub eval, suite v1 (original pre-registration)
