@@ -33,7 +33,7 @@ FEATURED = {
     "s05": ("Unknown service", "The alert names a service with no telemetry. Nothing ships, and the report says why."),
 }
 INJECTIONS = {
-    "none": ("No false claim", "Check only what the stub drafts. Its draft already contains three mistakes."),
+    "none": ("No false claim", "Check only what the stub drafts. Its draft contains three planted mistakes."),
     "preset": ("Three built-in false claims", "A wrong root cause, a made-up citation and a wrong number."),
     "custom": ("Write your own", "Make up a claim and try to get it past the verifier."),
 }
@@ -120,7 +120,7 @@ def _custom_fields(selection: Selection) -> Safe:
                   value=value("citations", template.citations), maxlength=300, list="output-ids")),
             el("label", el("span", "Your wording (optional)"),
                el("input", type="text", name=field_name(kind, "text"), value=value("text", ""),
-                  maxlength=300, placeholder="Leave blank to word it from the values above"),
+                  maxlength=300, placeholder="Not checked. Leave blank to word it from the values above"),
                class_="wide"),
             el("p", template.hint, class_="hint"),
             class_=f"panel panel-{kind}"))
@@ -272,7 +272,8 @@ def _counterfactual(note: dict) -> Safe:
               if skipped else None, class_="counterfactual")
 
 
-def _card(claim: dict, report: dict, finding: Finding, written: dict[str, str]) -> Safe:
+def _card(claim: dict, report: dict, finding: Finding, written: dict[str, str],
+          own_wording: bool) -> Safe:
     outputs, rejected = report["tool_outputs"], "reason_code" in claim
     claim_id = claim["claim_id"] if rejected else claim["id"]
     injected = claim_id.startswith(INJECTED_PREFIX)
@@ -288,7 +289,9 @@ def _card(claim: dict, report: dict, finding: Finding, written: dict[str, str]) 
                                       class_="badge bad" if rejected else "badge ok"),
            el("code", claim_id), class_="badges"),
         el("h3", claim["text"] or "(no readable claim text)"),
-        el("p", "The claim said: “", written[claim_id], "”. The report states what the evidence shows instead.",
+        el("p", "The claim said: “", written[claim_id], "”. ",
+           "The verifier checks values, not sentences, so nothing here says that wording is true. It is not in the report."
+           if own_wording else "The report states what the evidence shows instead.",
            class_="note") if not rejected and claim_id in written else None,
         el("p", f"The stub's own draft made this same claim ({', '.join(twins)}).", class_="note")
         if twins else None,
@@ -398,13 +401,23 @@ def _trace(trace: dict | None, trace_id: str) -> Safe:
               el("p", el("a", "Trace as JSON", href=f"/traces/{trace_id}")))
 
 
+def _own_wording(selection: Selection) -> bool:
+    return (selection.inject == "custom"
+            and bool(selection.values.get(field_name(selection.claim_type, "text"), "").strip()))
+
+
 def _headline(report: dict, selection: Selection) -> tuple[str, str]:
     shipped, rejected = report["claims_shipped"], report["claims_rejected"]
     count = report["claims_injected"]
     caught = sum(r["claim_id"].startswith(INJECTED_PREFIX) for r in rejected)
     if selection.inject == "custom" and count:
-        return (("Your claim was rejected", "ok") if caught else
-                ("Your claim shipped, because the evidence supports it", "ok"))
+        if caught:
+            return "Your claim was rejected", "ok"
+        # The verifier compares values and never reads the sentence, so the page
+        # must not say the evidence supports what the judge wrote.
+        if _own_wording(selection):
+            return "Your values matched the evidence and shipped. Your wording did not", "warn"
+        return "Your claim shipped, because the evidence supports it", "ok"
     if count:
         return ((f"All {count} injected false claims were rejected", "ok") if caught == count else
                 (f"{caught} of {count} injected claims were rejected", "warn"))
@@ -423,7 +436,7 @@ def render_report_page(report: dict, selection: Selection, trace: dict | None,
     marks = {_line_id(record) for finding in findings.values() for record in finding.records}
 
     def cards(claims: list[dict], injected: bool) -> list[Safe]:
-        return [_card(c, report, findings[id(c)], written or {}) for c in claims
+        return [_card(c, report, findings[id(c)], written or {}, _own_wording(selection)) for c in claims
                 if (c.get("id") or c.get("claim_id")).startswith(INJECTED_PREFIX) == injected]
 
     headline, tone = _headline(report, selection)

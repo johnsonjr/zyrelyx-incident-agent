@@ -138,9 +138,20 @@ def test_blank_wording_follows_the_values():
 
 
 def test_true_custom_claim_ships_with_text_taken_from_the_evidence():
-    page = _run(_form(to="3920", text="Everything is on fire."))
+    page = _run(_form(to="3920"))
     assert "Your claim shipped, because the evidence supports it" in page
     card = _Page(page).card("demo-custom")
+    assert "payments-api retry_attempts_per_min: baseline average 40.75, incident peak 3920." in card
+    assert "went from 40 to 3920.”. The report states what the evidence shows instead." in card
+
+
+@pytest.mark.parametrize("scenario, changes", [("s01", {"to": "3920"}), ("s10", {"to": "3900"})])
+def test_a_false_sentence_with_true_values_is_never_called_supported(scenario, changes):
+    page = _run(_form(scenario=scenario, text="Everything is on fire.", **changes))
+    assert "the evidence supports it" not in page
+    assert '<h1 class="warn">Your values matched the evidence and shipped. Your wording did not</h1>' in page
+    card = _Page(page).card("demo-custom")
+    assert "nothing here says that wording is true" in card
     assert "payments-api retry_attempts_per_min: baseline average 40.75, incident peak 3920." in card
     assert "The claim said: “Everything is on fire.”" in card
     postmortem = page.split('class="postmortem"')[1].split("</pre>")[0]
@@ -302,7 +313,7 @@ def test_hostile_custom_input_is_escaped_everywhere(kind):
 
 def test_hostile_text_in_a_shipped_claim_is_escaped():
     page = _run(_form(to="3920", text=XSS))
-    assert "Your claim shipped" in page
+    assert "Your wording did not" in page
     assert "<script>alert" not in page and "&lt;script&gt;alert(1)" in page
 
 
