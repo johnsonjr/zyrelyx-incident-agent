@@ -255,13 +255,14 @@ Check the verifier against an answer key it did not write (no API calls):
 
 The scenario evals re-check shipped claims with the verifier itself, so they can't
 show that it is right. This one builds 196 seeded variants of the four
-incidents, some with a broken causal chain, and works out from the raw records
-which claims are true. In the recorded run, 0 of 9,483 false claims shipped and
-0 of 2,929 true ones were rejected. Each cause is true in 11 of the 200 and false
-in the rest, so a verifier that accepts or rejects a cause by its name fails. All
-2,951 true claims with one citation too many or too few were rejected, which is the
-cost of the exact-citation rule. The variants and claims are generated, so this
-says nothing about real telemetry. See [the full report](evidence/v2/oracle.md).
+incidents, some with a broken causal chain or missing readings, and works out from
+the raw records which claims are true. In the recorded run, 0 of 9,480 false claims
+shipped and 0 of 2,930 true ones were rejected. Each cause is true in 13 to 15 of the
+200 and false in the rest, so a verifier that accepts or rejects a cause by its name
+fails. So does one that takes readings minutes apart for minutes in a row. All 2,958
+true claims with one citation too many or too few were rejected, which is the cost of
+the exact-citation rule. The variants and claims are generated, so this says nothing
+about real telemetry. See [the full report](evidence/v2/oracle.md).
 
 ### Evaluate live models
 

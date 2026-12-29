@@ -17,6 +17,8 @@ application code used is the fixture data and the function under test.
 
 All four root causes are claimed in every world, and each one is true in some
 worlds and false in others. So a verifier that goes by the name of a cause fails.
+In some worlds readings are missing. Where that leaves a cause open, claiming it
+counts as false. Where it changes nothing, the cause still has to ship.
 
 Exits 1 if a false or badly cited claim ships, a true one is rejected or a near miss is printed
 as claimed.
@@ -78,6 +80,20 @@ def _reword(world: dict, source: str, old: str, new: str | None) -> None:
                      if new is not None or old not in line["msg"]]
 
 
+def _lose(world: dict, metric: str, minutes) -> None:
+    """Readings that never arrived."""
+    points = _points(world, metric)
+    points[:] = [point for point in points if int(point["ts"][14:16]) not in minutes]
+
+
+def _lose_some(world: dict, rng: random.Random) -> None:
+    """Lose readings only where nothing changes: before 02:07 and, except for the
+    retries that a surge is compared with, after 02:16."""
+    for metric in SOURCE:
+        quiet = range(7) if metric == "retry_attempts_per_min" else (*range(7), *range(17, 31))
+        _lose(world, metric, rng.sample(quiet, rng.randint(1, len(quiet) - 1)))
+
+
 def _vary_storm(world, rng):
     _scale(world, rng, retry_attempts_per_min=(0.5, 3), p99_ms=(0.5, 3), pool_wait=(0.5, 3))
 
@@ -103,6 +119,14 @@ def _backoff_configured(world, rng):
 def _no_retry_storm(world, rng):
     for point in _points(world, "retry_attempts_per_min"):
         point["value"] = rng.randint(35, 45)
+
+
+def _retries_lost_around_the_deploy(world, rng):
+    _lose(world, "retry_attempts_per_min", range(rng.randint(4, 7), 8))
+
+
+def _pool_lost_as_retries_rose(world, rng):
+    _lose(world, "pool_active", range(rng.randint(4, 8), 11))
 
 
 def _vary_expiry(world, rng):
@@ -169,6 +193,22 @@ def _one_missed_reading(world, rng):
     _outage(world, 1)
 
 
+def _the_database_answered_in_between(world, rng):
+    """It misses every other minute, and the pool's readings miss the ones between."""
+    _outage(world, rng.choice((5, 7, 9)))
+    pool = world["metrics:pool"]["series"]
+    silent = {p["ts"] for p in pool["pool_active"]} - {p["ts"] for p in pool["db_cpu_pct"]}
+    between = [ts for ts in sorted(silent) if int(ts[14:16]) % 2]
+    _lose(world, "pool_active", {int(ts[14:16]) for ts in between})
+    pool["db_cpu_pct"] = sorted([*pool["db_cpu_pct"], *({"ts": ts, "value": 35} for ts in between)],
+                                key=lambda point: point["ts"])
+
+
+def _readings_lost_before_it_stopped(world, rng):
+    for metric in rng.choice((("pool_active",), ("pool_wait",), ("pool_active", "pool_wait"))):
+        _lose(world, metric, range(rng.randint(4, 11), 12))
+
+
 def _vary_surge(world, rng):
     _scale(world, rng, INCIDENT, requests_per_min=(0.8, 1.5))
     _scale(world, rng, p99_ms=(0.7, 1.5), retry_attempts_per_min=(0.5, 1.5), error_rate_5xx_pct=(0.5, 1.5))
@@ -196,13 +236,26 @@ def _one_busy_minute(world, rng):
             point["value"] = rng.randint(3000, 4500) if point["ts"][11:16] == busy else rng.randint(1180, 1220)
 
 
+def _never_busy_in_a_row(world, rng):
+    """Every reading from 02:08 on is far above normal, but they are minutes apart."""
+    _set(world, "requests_per_min", INCIDENT, "02:30", lambda value: rng.randint(3000, 4500))
+    _lose(world, "requests_per_min", set(range(8, 31)) - set(range(8, 31, rng.choice((2, 3, 7)))))
+
+
+def _symptoms_lost_as_requests_rose(world, rng):
+    for metric in rng.choice((("p99_ms",), ("error_rate_5xx_pct",), ("p99_ms", "error_rate_5xx_pct"))):
+        _lose(world, metric, range(rng.randint(4, 7), 13))
+
+
 # For each incident: the cause that is true, how to vary it and keep that true, and
-# the ways to break it. In a broken world none of the four causes is true.
+# the ways to break it. A broken world does not establish any of the four causes.
 INCIDENTS = {
     "INC-001": (STORM, _vary_storm, {
         "pool never fills": _pool_never_fills, "nothing was deployed": _nothing_was_deployed,
         "deployed after the retries": _deployed_after_the_retries,
-        "backoff configured": _backoff_configured, "no retry storm": _no_retry_storm}),
+        "backoff configured": _backoff_configured, "no retry storm": _no_retry_storm,
+        "retry readings lost around the deploy": _retries_lost_around_the_deploy,
+        "pool readings lost as retries rose": _pool_lost_as_retries_rose}),
     "INC-002": (TLS, _vary_expiry, {
         "expired after the errors": _expired_after_the_errors,
         "handshake failed for another reason": _handshake_failed_otherwise,
@@ -210,19 +263,24 @@ INCIDENTS = {
     "INC-003": (CRASH, _vary_crash, {
         "only the readings stopped": _only_the_readings_stopped,
         "only the connections dropped": _only_the_connections_dropped,
-        "the pool was full first": _pool_was_full_first, "one missed reading": _one_missed_reading}),
+        "the pool was full first": _pool_was_full_first, "one missed reading": _one_missed_reading,
+        "the database answered in between": _the_database_answered_in_between,
+        "pool readings lost right before it stopped": _readings_lost_before_it_stopped}),
     "INC-004": (SURGE, _vary_surge, {
         "requests rise after the errors": _requests_rise_after_the_errors,
         "the extra requests are retries": _extra_requests_are_retries,
-        "requests rise by a third": _requests_rise_by_a_third, "one busy minute": _one_busy_minute}),
+        "requests rise by a third": _requests_rise_by_a_third, "one busy minute": _one_busy_minute,
+        "busy readings never in a row": _never_busy_in_a_row,
+        "latency or errors lost as requests rose": _symptoms_lost_as_requests_rose}),
 }
+STILL_TRUE = ("rescaled", "some readings lost")
 RECORDED = [(incident, "as recorded") for incident in INCIDENTS]
-VARIED = [(incident, kind) for incident, (_, _, broken) in INCIDENTS.items() for kind in ("rescaled", *broken)]
+VARIED = [(incident, kind) for incident, (_, _, broken) in INCIDENTS.items() for kind in (*STILL_TRUE, *broken)]
 
 
 def make_world(incident: str, kind: str, rng: random.Random) -> tuple[dict, str | None]:
     """A recorded incident, changed so that `kind` describes it, and the cause
-    that is true in it."""
+    that its readings establish."""
     world = collect_all(incident)
     cause, vary, broken = INCIDENTS[incident]
     if kind == "as recorded":
@@ -231,10 +289,12 @@ def make_world(incident: str, kind: str, rng: random.Random) -> tuple[dict, str 
     for sample in world["health:payments-api"]:
         sample["status"] = rng.choice((200, 500, 503))
     world["events:deploys"][0]["msg"] = f"deploy payments-api v1.{rng.randint(10, 99)}.{rng.randint(0, 9)} completed"
-    if kind == "rescaled":
-        return world, cause
-    broken[kind](world, rng)
-    return world, None
+    if kind in broken:
+        broken[kind](world, rng)
+        return world, None
+    if kind == "some readings lost":
+        _lose_some(world, rng)
+    return world, cause
 
 
 def _observed(world: dict, metric: str) -> tuple[float, float]:
@@ -397,9 +457,11 @@ def markdown(data: dict) -> str:
         f"| Kind of claim | {columns}", *(row(kind, counts) for kind, counts in data["by_kind"].items()), "",
         "All four causes are claimed in every variant. Each is true in some and false in the rest, so a verifier "
         "that accepts or rejects a cause by its name fails here.", "",
+        "About a third of the variants have readings missing. Where that changes nothing, the cause still has to "
+        "ship. Where it leaves the cause open, claiming it counts as false.", "",
         f"| Root cause | {columns}", *(row(causes[cause], counts) for cause, counts in data["by_cause"].items()), "",
         "## Near misses for each cause", "",
-        "In these variants one thing is off and no root cause is true.", "",
+        "In these variants one thing is off, or missing readings leave it open. No root cause is established.", "",
         *(f"- {incident}: {', '.join(broken)}" for incident, (_, _, broken) in INCIDENTS.items()), "",
         "## What this does not show", "",
         "- The variants change four made-up incidents. They are still synthetic and have the same shape, so this "

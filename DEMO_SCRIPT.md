@@ -29,7 +29,7 @@ the one it was made from; `evidence/RECORDING_NOTES.md` covers that recording.
 | 2 tool calls, 4 skipped | False alarm | The results page |
 | 15 of 15 | Scenarios passing the current suite | [Suite v3](evidence/v2/eval_suite_v3.md) |
 | 9 of 10 | Scenarios passing the original suite | [Suite v1](evidence/v2/eval_suite_v1.md) |
-| 0 of 9,483 | False claims that shipped, against an independent answer key | [Answer key report](evidence/v2/oracle.md) |
+| 0 of 9,480 | False claims that shipped, against an independent answer key | [Answer key report](evidence/v2/oracle.md) |
 | 5.96 ms | p95 run time, in process, over 100 runs | [Latency report](evidence/v2/bench_latency.md) |
 
 ## Beat 1: the problem (0:00–0:18)
@@ -95,7 +95,7 @@ evidence.
 **On screen:** `evidence/v2/oracle.md` on GitHub, then `evidence/v2/eval_suite_v3.md`.
 
 > "On the free stub, fifteen of fifteen scenarios pass. Against a separate answer
-> key, none of nine thousand, four hundred and eighty-three false claims shipped.
+> key, none of nine thousand, four hundred and eighty false claims shipped.
 > Under our original expectations it's nine of ten, and we publish that miss.
 > Ninety-five percent of runs finish within six milliseconds, because there's no
 > model call in them."

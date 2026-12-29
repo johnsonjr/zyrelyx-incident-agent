@@ -2,11 +2,12 @@
 import json
 import random
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
-from app import agents
+from app import agents, causes
 from app.causes import RULES
 from eval import oracle
 
@@ -89,6 +90,16 @@ def test_every_check_of_every_rule_is_needed(monkeypatch, cause, check):
     assert data["by_cause"][cause]["true wrong"] == 0
 
 
+def test_a_verifier_that_reads_past_missing_minutes_fails(monkeypatch):
+    """With a day between readings, none is ever missing: three readings in a list are three minutes in a row."""
+    monkeypatch.setattr(causes, "STEP", timedelta(days=1))
+    data = oracle.run()
+    assert {cause for cause, row in data["by_cause"].items() if row.get("false wrong")} == {
+        oracle.STORM, oracle.CRASH, oracle.SURGE}
+    assert all("lost" in problem["world"] or problem["world"].endswith(("in between", "in a row"))
+               for problem in data["examples"])
+
+
 def test_the_answer_key_has_to_see_each_cause_both_ways(monkeypatch):
     monkeypatch.setattr(oracle, "RECORDED", oracle.RECORDED[:1])
     data = oracle.run(worlds=1)
@@ -105,14 +116,23 @@ def _what_is_off(incident, world):
     first_error = next(line for line in logs if line["level"] == "ERROR")["msg"]
     pool, waiting = _readings(world, "pool_active"), _readings(world, "pool_wait")
     requests, retries = _readings(world, "requests_per_min"), _readings(world, "retry_attempts_per_min")
+    latency, errors = _readings(world, "p99_ms"), _readings(world, "error_rate_5xx_pct")
     silent = [m for m in pool if m not in {p["ts"][11:16] for p in world["metrics:pool"]["series"]["db_cpu_pct"]}]
     busy = [minute for minute, value in requests.items() if value > 1800]
+
+    def apart(minutes):
+        """At least three of them, with no two in a row."""
+        times = [int(minute[3:]) for minute in minutes]
+        return len(times) > 2 and all(later - earlier > 1 for earlier, later in zip(times, times[1:]))
+
     checks = {
         "INC-001": lambda: {
             "no retry storm": max(retries.values()) < 100, "pool never fills": max(pool.values()) < 40,
             "nothing was deployed": len(world["events:deploys"]) == 1,
             "deployed after the retries": world["events:deploys"][-1]["ts"][11:16] > "02:08",
-            "backoff configured": "backoff_ms=0" not in world["logs:checkout-api"][1]["msg"].split()},
+            "backoff configured": "backoff_ms=0" not in world["logs:checkout-api"][1]["msg"].split(),
+            "retry readings lost around the deploy": "02:07" not in retries,
+            "pool readings lost as retries rose": not {"02:08", "02:09", "02:10"} & set(pool)},
         "INC-002": lambda: {
             "expired after the errors": not any(end in line["msg"] for line in logs for end in (
                 "certificate for payments-db expired", "certificate for payments-db expires in 20 minutes")),
@@ -120,10 +140,13 @@ def _what_is_off(incident, world):
             "something else failed first": "TLS" not in first_error},
         "INC-003": lambda: {
             "only the readings stopped": min(pool.values()) > 0, "only the connections dropped": not silent,
-            "the pool was full first": pool["02:11"] == 40 and waiting["02:11"] > 0,
-            "one missed reading": len(silent) == 1},
+            "the pool was full first": pool.get("02:11") == 40 and waiting["02:11"] > 0,
+            "one missed reading": len(silent) == 1, "the database answered in between": apart(silent),
+            "pool readings lost right before it stopped": "02:11" not in pool or "02:11" not in waiting},
         "INC-004": lambda: {
             "requests rise after the errors": bool(busy) and min(busy) > "02:12",
+            "busy readings never in a row": apart(busy),
+            "latency or errors lost as requests rose": "02:08" not in latency or "02:08" not in errors,
             "the extra requests are retries": max(retries.values()) > 1000,
             "requests rise by a third": not busy and max(requests.values()) > 1400,
             "one busy minute": len(busy) == 1},
@@ -136,9 +159,12 @@ def _what_is_off(incident, world):
 def test_each_world_is_what_its_name_says(incident, kind, seed):
     """The answer key says which cause is true from the name of the world, so the name must be right."""
     world, cause = oracle.make_world(incident, kind, random.Random(seed))
-    recorded = kind in ("as recorded", "rescaled")
-    assert _what_is_off(incident, world) == ([] if recorded else [kind])
-    assert cause == (oracle.INCIDENTS[incident][0] if recorded else None)
+    established = kind not in oracle.INCIDENTS[incident][2]
+    assert _what_is_off(incident, world) == ([] if established else [kind])
+    assert cause == (oracle.INCIDENTS[incident][0] if established else None)
+    if kind == "some readings lost":
+        recorded = oracle.make_world(incident, "as recorded", random.Random(seed))[0]
+        assert all(0 < len(_readings(world, metric)) < len(_readings(recorded, metric)) for metric in oracle.SOURCE)
 
 
 def test_the_published_report_is_what_the_code_produces():

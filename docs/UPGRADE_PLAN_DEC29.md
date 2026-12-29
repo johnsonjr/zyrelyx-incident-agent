@@ -173,6 +173,6 @@ core-outage run ships 9 claims and rejects 3, and a false alarm ships 1 and reje
 
 Suite v3 passes 15 of 15, v2 passes 10 of 10 and v1 still passes 9 of 10. The breaker
 catches 10 of 10 false claims and 93 of 93 altered facts, and judges all 16 pairs of
-cause and incident correctly. The answer key ships 0 of 9,483 false claims and all
-2,929 true ones. A plain retry-storm run, called core outage before, ships 12 claims
+cause and incident correctly. The answer key ships 0 of 9,480 false claims and all
+2,930 true ones. A plain retry-storm run, called core outage before, ships 12 claims
 and rejects none. A false alarm ships 5 and rejects none.

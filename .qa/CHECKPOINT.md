@@ -25,7 +25,7 @@
 | `python -m eval.run_eval --provider stub --suite v2` | [10 of 10 scenarios](../evidence/v2/eval_suite_v2.md) |
 | `python -m eval.run_eval --provider stub --suite v1` | [9 of 10](../evidence/v2/eval_suite_v1.md), `s05` fails as registered |
 | `python -m eval.breaker` | [Failures absorbed, 10 of 10 false claims and 93 of 93 altered facts caught, 16 of 16 causes judged right](../evidence/v2/breaker_results.md) |
-| `python -m eval.oracle` | [0 of 9,483 false claims shipped, 0 of 2,929 true claims rejected](../evidence/v2/oracle.md) |
+| `python -m eval.oracle` | [0 of 9,480 false claims shipped, 0 of 2,930 true claims rejected](../evidence/v2/oracle.md) |
 | `python -m eval.bench_latency` | [Normal runs p95 5.96 ms, tool-failure runs p95 210.78 ms](../evidence/v2/bench_latency.md) |
 | Compose stack and `scripts/smoke_check.py` | Healthy, 5 of 5 checks |
 
@@ -43,7 +43,7 @@ eligibility, and the Devpost submission. All three need JJ.
 - v2 has not been run on a live model. The published live metrics are from v1. `python -m eval.live_run` is ready for it, but was tested only against a fake OpenRouter.
 - QA-012. With `TRACE_DB_PATH` set, traces are stored in SQLite and survive locks and restarts. Without it, they last only as long as the process.
 - The diagnostics and verifier were validated on synthetic fixture telemetry and the supported claim types. Four causes have a rule. The rules, the incidents and the answer key have the same author, and any other cause is rejected.
-- The exact-citation rule rejects true claims that cite one source too many or too few: 2,951 of 2,951 in the answer-key run. How often a live model does that is not known.
+- The exact-citation rule rejects true claims that cite one source too many or too few: 2,958 of 2,958 in the answer-key run. How often a live model does that is not known.
 - `--suite v1` keeps the historical `s05` mismatch. `--suite v2` corrects that one expectation. The thresholds are the original ones in both.
 
 ## v1 remediation log (Dec 5, 2026)

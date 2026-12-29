@@ -52,7 +52,7 @@ There are two sets of measurements, and they are kept apart. **v2**, the current
 
 ### v2, on the deterministic stub (Dec 29, 2026)
 
-- **Verifier against an independent answer key:** 0 of 9,483 false claims shipped, 0 of 8,787 badly cited claims shipped, and 0 of 2,929 true, correctly cited claims were rejected. The key is computed from the raw records, without the verifier's own checks, over the four recorded incidents and 196 seeded variants, some with a broken causal chain. Each cause is true in 11 of those 200 and false in 189. **The cost:** all 2,951 true claims that cited one source too many or too few were rejected, because the citation rule is exact.
+- **Verifier against an independent answer key:** 0 of 9,480 false claims shipped, 0 of 8,790 badly cited claims shipped, and 0 of 2,930 true, correctly cited claims were rejected. The key is computed from the raw records, without the verifier's own checks, over the four recorded incidents and 196 seeded variants, some with a broken causal chain or missing readings. Each cause is true in 13 to 15 of those 200 and false in the rest. **The cost:** all 2,958 true claims that cited one source too many or too few were rejected, because the citation rule is exact.
 - **One wrong fact:** we changed one fact at a time in every claim that ships. 93 of 93 were caught.
 - **Same claim, other evidence:** each of the four causes was claimed on each of the four incidents. 16 of 16 verdicts were right.
 - **Claim injection: 10/10 caught**, and every registered false claim added to an eval scenario was rejected for the expected reason. These were written by hand, so the answer key is the stronger test.
