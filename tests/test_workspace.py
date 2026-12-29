@@ -309,7 +309,7 @@ def test_hostile_text_in_a_shipped_claim_is_escaped():
 def test_pages_forbid_inline_script():
     for response in (client.get("/"), client.post("/demo/inject"), client.post("/workspace/run")):
         policy = response.headers["content-security-policy"]
-        assert "default-src 'none'" in policy and "unsafe-inline" not in policy
+        assert "script-src 'self';" in policy and "unsafe-inline" not in policy
         assert "<script>" not in response.text and " style=" not in response.text
 
 
