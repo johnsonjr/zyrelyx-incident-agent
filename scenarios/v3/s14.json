@@ -1,0 +1,34 @@
+{
+  "id": "s14",
+  "expectation_version": "v3",
+  "registration_note": "New in v3, registered before the code that has to meet it. No root cause may ship, and healthy readings have to be reported as findings.",
+  "name": "False alarm — nothing is wrong, and the report should say so",
+  "kind": "false_alarm",
+  "inject_failures": false,
+  "input": {
+    "incident_id": "INC-001",
+    "service": "checkout-api",
+    "severity": "warning",
+    "summary": "checkout-api health check briefly reported unhealthy",
+    "window": [
+      "02:00",
+      "02:05"
+    ]
+  },
+  "expectations": {
+    "should_complete": true,
+    "citation_rate_min": 1.0,
+    "must_ship_claims_min": 2,
+    "must_reject_claims": [
+      "TLS certificate expired",
+      "payments-db crashed",
+      "traffic surge caused the outage",
+      "retry storm filled the connection pool"
+    ],
+    "allowed_root_causes": [],
+    "root_cause_required": false,
+    "outcome": "no_incident",
+    "degraded_note_expected": false,
+    "max_wall_seconds": 120
+  }
+}
