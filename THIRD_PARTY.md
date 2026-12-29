@@ -69,6 +69,10 @@ run Holmes live. See [Verified Holmes](docs/HOLMES.md).
 holmesgpt installs about 180 more packages, each under its own license. A live run
 calls OpenRouter with the model that the person running it chooses.
 
+It ran live once, on Dec 29, 2026, with Claude Sonnet 5.6. The saved answer is the
+work of HolmesGPT and that model, not of this project. It is in `evidence/holmes/`,
+with a copy in `app/integrations/holmes/recordings/` for the workspace.
+
 ## Hosting, CI and media tools
 
 None of these are in the application or its image.

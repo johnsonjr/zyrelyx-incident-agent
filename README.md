@@ -27,8 +27,10 @@ of them false on purpose, so a rejection is visible in every run.
   a live model. It is not the v2 demo and does not show the workspace described
   here. The v2 video belongs on the Devpost page.
 - **Another agent, same verifier:** [Verified Holmes](docs/HOLMES.md) is an
-  optional mode that checks findings from HolmesGPT, an open-source SRE agent. Its
-  status says what has run live and what is a synthetic sample.
+  optional mode that checks findings from HolmesGPT, an open-source SRE agent. In
+  its one live run (Dec 29, 2026, Claude Sonnet 5.6, $0.0465), all 12 of Holmes's
+  claims matched the evidence and shipped. Planted false claims and a synthetic
+  sample show what gets rejected.
 - **QA status:** see [the QA checkpoint](.qa/CHECKPOINT.md).
 
 ## What v2 adds

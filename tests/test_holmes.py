@@ -150,6 +150,14 @@ def test_the_live_run_is_unchanged_and_its_verdicts_still_hold():
         [claim[key] for key in ("claim_id", "claimed_text", "facts", "citations")] for claim in saved["shipped"]]
 
 
+def test_the_docs_quote_the_live_run():
+    run = recording.load(LIVE_RUN / "recording.json")["run"]
+    assert (run["model_calls"], f"{run['cost_usd']:.4f}", f"{0.4543 + run['cost_usd']:.4f}") == (2, "0.0465", "0.5008")
+    docs = {name: " ".join((ROOT / name).read_text().split()) for name in ("README.md", "docs/HOLMES.md")}
+    assert "2 calls, $0.0465" in docs["docs/HOLMES.md"] and "$0.5008 of a shared $1 limit" in docs["docs/HOLMES.md"]
+    assert "Claude Sonnet 5.6, $0.0465), all 12 of Holmes's claims matched the evidence" in docs["README.md"]
+
+
 def test_every_live_claim_would_be_rejected_with_one_fact_or_citation_wrong():
     live = recording.load(LIVE_RUN / "recording.json")
     claimed = json.loads(live["answer"])["claims"]

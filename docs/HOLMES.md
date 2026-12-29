@@ -17,10 +17,42 @@ As of Dec 29, 2026:
 
 | Part | State |
 |---|---|
-| Adapter, verifier, runner and workspace page | Work, and are tested in CI without a network |
-| The included answer | **Synthetic fixture, not a live Holmes run.** Written by hand to reach every kind of verdict |
-| HolmesGPT 0.50.0 | Runs end to end with our tool against a local stand-in for OpenRouter that gives scripted replies. This tests the connection, not how well Holmes investigates |
-| A live run on a real model | Not done yet |
+| A live run on a real model | **Done once.** HolmesGPT 0.50.0 with Claude Sonnet 5.6, for $0.0465. All 12 claims shipped. See [the live run](#the-live-run) |
+| The second recording | **Synthetic fixture, not a live Holmes run.** Written by hand to reach every kind of verdict |
+| Adapter, verifier, runner and workspace page | Work, and are tested in CI without a network. CI also checks the saved live answer again |
+| The connection to HolmesGPT | Also tested end to end against a local stand-in for OpenRouter that gives scripted replies |
+
+## The live run
+
+It ran on Dec 29, 2026, at commit `df7001f`, with [the command below](#run-it-live).
+
+| | |
+|---|---|
+| Agent and model | HolmesGPT 0.50.0 with Claude Sonnet 5.6, through OpenRouter |
+| Model calls and cost | 2 calls, $0.0465 |
+| Evidence opened | All 8 outputs |
+| Holmes's claims | 12 shipped, 0 rejected |
+| Files, as the run wrote them | [`evidence/holmes/2026-12-29T17-09-34Z-claude-sonnet-5.6/`](../evidence/holmes/2026-12-29T17-09-34Z-claude-sonnet-5.6/) |
+
+**Holmes was right, and the verifier confirmed it.** Holmes blamed the retries of
+checkout-api v2.14.0, which had no backoff, for filling the payments-api connection
+pool. The facts of all 12 claims matched the evidence they cite.
+
+So this run shows the verifier accepting a correct investigation. It doesn't show the
+verifier catching a mistake by Holmes, because there was none to catch. Two checks on
+the same answer show what would be rejected:
+
+- **Planted false claims.** A button on the page adds this app's three registered
+  false claims to Holmes's 12, and the verifier checks all 15 together. The three are
+  rejected, and Holmes's 12 still ship. The page labels them "Planted, not from Holmes".
+- **Altered claims.** A test takes Holmes's 12 claims and gets one fact wrong, or
+  leaves out one citation, at a time. All 47 altered claims are rejected. The wrong
+  numbers in them are far off, because the verifier accepts
+  [close ones](../README.md#limits).
+
+**Total spend.** Up to and including this run, the project's live runs on Dec 29 cost
+$0.5008 of a shared $1 limit: $0.4543 for the model evaluation in
+[PR #5](https://github.com/johnsonjr/zyrelyx-incident-agent/pull/5), and $0.0465 here.
 
 ## How it works
 
@@ -38,14 +70,20 @@ The code is in [`app/integrations/holmes/`](../app/integrations/holmes/).
 
 ## Try it for free
 
-Open `/holmes` in the workspace, or check the sample from the command line:
+Open `/holmes` in the workspace. It opens with the live run, and the synthetic sample
+is the second choice. To check the same two answers from the command line:
 
 ```sh
-python3 scripts/run_holmes_verified.py
+python3 scripts/run_holmes_verified.py --out /tmp/holmes \
+  evidence/holmes/2026-12-29T17-09-34Z-claude-sonnet-5.6/recording.json
+python3 scripts/run_holmes_verified.py --out /tmp/holmes
 ```
 
-Neither one calls a model, and the script needs no packages. The sample makes 12 claims. Seven ship and five are
-rejected:
+None of this calls a model, and the script needs no packages. Each time, the saved
+answer goes through the verifier as it is now. The saved `verdicts.md` keeps the
+wording from the day of the run.
+
+The sample makes 12 claims. Seven ship and five are rejected:
 
 | Rejected claim | Why |
 |---|---|
@@ -84,9 +122,9 @@ Then run it. This spends money, but never more than `--max-cost-usd`:
   --model openrouter/anthropic/claude-sonnet-5.6 --max-cost-usd 0.30
 ```
 
-**Cost.** Expect $0.06 to $0.11 on Claude Sonnet 5.6 if Holmes reads the evidence in
-batches, as its prompt asks. Reading one output at a time without caching would cost
-up to about $0.23. These are estimates from the size of the real requests at
+**Cost.** The live run cost $0.0465, because Holmes opened all eight outputs in one
+step and answered in the next. A run that opens one at a time without caching would
+cost up to about $0.23. That is an estimate from the size of the real requests at
 OpenRouter's price on Dec 29, 2026: $2 per million input tokens and $10 per million
 output tokens.
 
@@ -107,16 +145,13 @@ everything the script prints.
 | `verdicts.json`, `verdicts.md` | The verifier's decision on each claim |
 
 A run that fails, is cut off or reaches the limit writes no verdicts. A saved run can
-be checked again for free:
+be checked again for free, as [above](#try-it-for-free). Without `--out`, that writes
+over the run's own verdicts.
 
-```sh
-python3 scripts/run_holmes_verified.py evidence/holmes/<run>/recording.json
-```
-
-To show a run in the workspace, copy its `recording.json` to
+To show another run in the workspace, copy its `recording.json` to
 `app/integrations/holmes/recordings/<run>.json`, commit it, and update
-[Status](#status). The page then opens with that run and keeps the sample as a
-second choice.
+[Status](#status). The page opens with the latest live run and keeps the others as
+choices.
 
 ## What we found about HolmesGPT
 
@@ -167,17 +202,21 @@ and records which evidence was opened.
 
 We ask for the claim form in the instructions instead of using `response_format`,
 because how a model combines a schema with tools can't be tested without a live call.
+In the live run, that was enough: Holmes's whole answer was the claims, with no text
+around them.
 
 ## Limits
 
-- **Holmes is told which causes the verifier can check.** Choosing one from that list
-  is easier than finding it unaided.
+- **Holmes is told how to fill in a claim.** Its instructions list the causes the
+  verifier can check and the evidence each kind of claim has to cite. That is easier
+  than finding them unaided, so 12 of 12 is not a score for investigating.
 - **Rejected doesn't mean false.** It means that the cited evidence doesn't support
   the claim.
 - **The verifier checks the facts of a claim, not its sentence.** The report text is
   rebuilt from the evidence, so Holmes's wording is shown but never ships.
-- **It is one synthetic incident.** The results say nothing about how good HolmesGPT
-  is in general.
+- **It is one live run on one synthetic incident.** It says nothing about how good
+  HolmesGPT is in general, or how often it makes a mistake that this verifier would
+  catch.
 
 ## Tests
 
