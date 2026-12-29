@@ -19,6 +19,17 @@ provider proposes this false cause so the rejection is visible during a run.
 - **Live URL:** pending an authorized and verified Cloud Run deployment.
 - **Remediation status:** see [the QA checkpoint](.qa/CHECKPOINT.md).
 
+## Run it in a container
+
+```bash
+docker compose up --build           # http://127.0.0.1:8080, free stub mode
+python3 scripts/smoke_check.py      # in another terminal; exits 0 if it is ready
+```
+
+The image runs as a non-root user on ARM64 and AMD64. With Compose, traces survive
+restarts. See [Local hosting](docs/LOCAL_HOSTING.md) for OrbStack and sharing
+the workspace through a free tunnel.
+
 ## Judge workspace
 
 Open `/`, choose an incident, and add false claims: three built in, or one you

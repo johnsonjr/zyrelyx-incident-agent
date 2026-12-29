@@ -2,6 +2,9 @@
 
 > **Status: Deployment has NOT been run yet; it is blocked on JJ's GCP billing card.**
 
+To host the demo for free on a Mac instead, see
+[docs/LOCAL_HOSTING.md](docs/LOCAL_HOSTING.md).
+
 ## Prerequisites
 
 - `gcloud` CLI installed and authenticated (`gcloud auth login`, `gcloud config set project <PROJECT_ID>`)
@@ -34,8 +37,9 @@ Direct Anthropic defaults to `claude-haiku-5-5`. OpenRouter defaults to
 `anthropic/claude-haiku-4.5`. Set `LLM_MODEL` to override the relevant default.
 
 Trace reads are public on the demo deployment. Use synthetic alerts and
-telemetry. The default store is process-local. Set `TRACE_DB_PATH` on a
-persistent SQLite-compatible volume if restart retention is required.
+telemetry. The image stores traces in `/data/traces.db`, which on Cloud Run is
+lost when the instance stops. Mount persistent storage that supports SQLite at
+`/data` if restart retention is required.
 
 ## Judging week option (Dec 8–12)
 
