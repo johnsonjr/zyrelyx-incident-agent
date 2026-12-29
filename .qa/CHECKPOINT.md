@@ -5,13 +5,16 @@
 - The v2 rebuild is on `cursor/rebuild-v2-polish-09f6`, in
   [pull request #1](https://github.com/johnsonjr/zyrelyx-incident-agent/pull/1).
   [BRANCH_NOTES.md](../BRANCH_NOTES.md) lists its changes.
+- Protections for the public tunnel were added after that: container caps,
+  security headers, request and body limits, and no public API pages. See
+  [Protections](../docs/LOCAL_HOSTING.md#protections).
 - v1 is preserved on `backup/submitted-v1-2026-12-05`.
 - Everything below ran on the deterministic stub, at $0. CI repeats it on every
   pull request update.
 
 | Check | Result |
 | --- | --- |
-| `python -m pytest` | 429 passed, 0 failed |
+| `python -m pytest` | 478 passed, 0 failed |
 | `python -m eval.run_eval --provider stub --suite v2` | [10 of 10 scenarios](../evidence/v2/eval_suite_v2.md) |
 | `python -m eval.run_eval --provider stub --suite v1` | [9 of 10](../evidence/v2/eval_suite_v1.md), `s05` fails as registered |
 | `python -m eval.breaker` | [Failures absorbed, 10 of 10 false claims caught](../evidence/v2/breaker_results.md) |
@@ -29,6 +32,7 @@ last two need authorization.
 - QA-007. Run starts are limited through SQLite and survive restarts. Concurrency is capped per server process, and separate instances with separate disks keep separate counts.
 - QA-008. Explicit `diagnostic_scope=health` selects health and metrics. `full` selects every tool. The default is now adaptive: the alert picks the first tools and the evidence widens from there. Its limits and keywords are tuned to the fixture, and true claims about a skipped source are rejected as not collected.
 - QA-009. v2 is hosted with Compose and a free tunnel. The stack is checked on AMD64 and its ARM64 image under emulation, but OrbStack on a real Mac and the public tunnel are not tested yet. v1's Cloud Run service no longer responds. See the [hosting record](../evidence/DEPLOYMENT.md).
+- One visitor can use up the shared limit of 120 runs per minute, and enough runs push out older traces. Page views have a per-visitor limit; runs do not.
 - v2 has not been run on a live model. The published live metrics are from v1.
 - QA-012. With `TRACE_DB_PATH` set, traces are stored in SQLite and survive locks and restarts. Without it, they last only as long as the process.
 - The diagnostics and verifier were validated on synthetic fixture telemetry and the supported claim types.

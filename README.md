@@ -103,6 +103,12 @@ from the evidence.
   `RATE_LIMIT_DB_PATH` or `rate_limits.db` beside the trace database, so
   restarts don't reset them. The limit on runs at once is per process. If the
   count can't be checked, no run starts.
+- Every response carries a strict Content Security Policy and related headers.
+  Request bodies over 64 KB get a 413. Each visitor can make 300 requests a
+  minute, and all visitors together 1,200, before getting a 429; `/health` is
+  exempt. See [Protections](docs/LOCAL_HOSTING.md#protections).
+- `/docs`, `/redoc` and `/openapi.json` are off. Set `ENABLE_API_DOCS=1` to turn
+  them on for local development.
 - Live inference requires a configured `RUN_API_TOKEN` and an
   `Authorization: Bearer <token>` header. Stub runs stay public by default.
 - Trace retention is limited to 50 recent traces. Set `TRACE_DB_PATH` to a
@@ -177,6 +183,8 @@ Run the server:
 # POST /demo/inject same run with three false claims added to the draft
 # GET  /traces      list recent incident traces
 # GET  /traces/<id> one trace waterfall (JSON)
+# GET  /health      liveness check
+# GET  /robots.txt  asks crawlers to stay away
 ```
 
 ## Secrets
