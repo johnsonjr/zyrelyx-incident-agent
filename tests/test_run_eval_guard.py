@@ -1,11 +1,13 @@
 """E1 vacuous-truth guard: a suite that ships zero claims must FAIL E1,
 not pass it by default."""
 import eval.run_eval as run_eval
+from app.routing import no_telemetry
 
 
 def _empty_report(alert):
     return {"claims_shipped": [], "claims_rejected": [],
-            "degraded_mode": None, "tool_outputs": {}}
+            "degraded_mode": None, "tool_outputs": {},
+            "routing_decisions": no_telemetry("adaptive")}
 
 
 def test_zero_shipped_claims_fails_e1(monkeypatch):

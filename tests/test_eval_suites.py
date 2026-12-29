@@ -90,8 +90,9 @@ def test_every_scenario_records_its_false_claims_as_rejected():
         assert len(row["false_claims"]) == 2
         for verdict in row["false_claims"]:
             assert verdict["rejected"] and not verdict["shipped"] and verdict["reason"]
+            # s05 has no telemetry, and s10 skips the logs its false claims cite.
             assert verdict["reason_code"] == (
-                "unknown_evidence" if row["id"] == "s05" else "unsupported_root_cause")
+                "unknown_evidence" if row["id"] in ("s05", "s10") else "unsupported_root_cause")
 
 
 def _drop(shipped, rejected, decoys):

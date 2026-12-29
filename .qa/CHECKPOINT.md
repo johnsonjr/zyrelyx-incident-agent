@@ -29,7 +29,7 @@
 ## Remaining risks
 
 - QA-007. Run starts are limited through SQLite and survive restarts. Concurrency is capped per server process, and separate instances with separate disks keep separate counts.
-- QA-008. Explicit `diagnostic_scope=health` selects health and metrics. Triage sets call priorities within that scope. The default scope still collects the full fixture evidence.
+- QA-008. Explicit `diagnostic_scope=health` selects health and metrics. `full` selects every tool. The default is now adaptive: the alert picks the first tools and the evidence widens from there. Its limits and keywords are tuned to the fixture, and true claims about a skipped source are rejected as not collected.
 - QA-009. External deployment is unverified. The historical live metrics apply to the baseline.
 - QA-012. With `TRACE_DB_PATH` set, traces are stored in SQLite and survive locks and restarts. Without it, they last only as long as the process.
 - The diagnostics and verifier were validated on synthetic fixture telemetry and the supported claim types.

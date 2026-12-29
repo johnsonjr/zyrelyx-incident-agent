@@ -24,7 +24,8 @@ from .agents import Claim
 from .demo import FALSE_CLAIMS, FIELDS, TEMPLATES, custom_claim
 from .limits import LimitReached, database_path, run_limiters
 from .llm import LLMError, get_client
-from .pipeline import BASE_ALERT, DIAGNOSTIC_SCOPES, run_incident
+from .pipeline import BASE_ALERT, run_incident
+from .routing import SCOPES
 from .scenarios import alert_for
 from .workspace import INJECTIONS, SCENARIOS, Selection, render_error, render_home, render_report_page
 
@@ -107,8 +108,8 @@ async def _read_alert(request: Request) -> dict:
     for key in ("service", "severity", "signal", "source", "raw"):
         if key in alert and (not isinstance(alert[key], str) or len(alert[key]) > 2000):
             raise HTTPException(422, f"Invalid {key}")
-    scope = alert.get("diagnostic_scope", "full")
-    if not isinstance(scope, str) or scope not in DIAGNOSTIC_SCOPES:
+    scope = alert.get("diagnostic_scope", "adaptive")
+    if not isinstance(scope, str) or scope not in SCOPES:
         raise HTTPException(422, "Invalid diagnostic scope")
     if "window" in alert:
         window = alert["window"]

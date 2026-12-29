@@ -130,7 +130,12 @@ def run_suite(provider: str, suite: str = "v1") -> dict:
                                     == bool(exp["degraded_note_expected"]),
                 "wall_ok": wall <= exp["max_wall_seconds"],
             }
+            routing = report["routing_decisions"]
             row.update({"shipped": len(shipped),
+                        "tools": {"suspected_area": routing["suspected_area"],
+                                  "initial": routing["initial_tools"],
+                                  "follow_up": [t["tool"] for t in routing["follow_up_tools"]],
+                                  "skipped": [t["tool"] for t in routing["skipped_tools"]]},
                         "rejected": len(drafted_rejected),
                         "false_claims": decoy_verdicts,
                         "checks": checks,

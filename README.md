@@ -53,9 +53,15 @@ from the evidence.
   no external inference calls. `openrouter` defaults to
   `anthropic/claude-haiku-4.5`. `anthropic` defaults to `claude-haiku-5-5`.
   Set `LLM_MODEL` to override a live provider's default.
-- The default diagnostic scope collects health, metrics, logs and deployments
-  for the fixture. Set `diagnostic_scope` to `health` in a JSON alert for a
-  health and metrics run. A bounded triage hint only prioritizes selected tools.
+- Tool calls are routed. The alert picks two or three tools to start with, and
+  the evidence they return decides which others run: retries above their limit
+  call for the client's logs, for example, and a failed tool calls for all the
+  rest. When nothing collected points anywhere new, the run stops. The report's
+  `routing_decisions` lists what ran, why it widened and why the rest were
+  skipped, and the same record is saved on the `agent.diagnose` span. A claim
+  that cites a skipped source is rejected as not collected.
+- Set `diagnostic_scope` in a JSON alert to override this: `full` calls every
+  tool, and `health` calls only health and metrics.
 - Provider calls have an eight-second step budget. The pipeline defaults to a
   20-second incident budget for provider waits and tool retries, followed by
   local verification and rendering. Provider failures and tool retries appear in

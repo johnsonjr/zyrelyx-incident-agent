@@ -13,11 +13,12 @@ from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
 from .llm import LLMClient, LLMError, Usage
+from .routing import AREAS
 
 TRIAGE_SYSTEM = (
     "TRIAGE agent for an incident-response system. Reply with JSON only: "
     '{"severity": "SEV1|SEV2|SEV3", "service": str, "summary": str, '
-    '"suspected_area": str}. No prose outside the JSON.'
+    f'"suspected_area": "{"|".join(AREAS)}"}}. No prose outside the JSON.'
 )
 
 DRAFT_SYSTEM = (
@@ -130,7 +131,7 @@ class Rejection(NamedTuple):
     reason: str
 
 
-def _citation_problem(citations, tool_outputs: dict) -> Rejection | None:
+def _citation_problem(citations, tool_outputs: dict, skipped: dict) -> Rejection | None:
     if citations is None or citations == []:
         return Rejection("missing_citations", "claim cites no tool output")
     if not isinstance(citations, list):
@@ -146,6 +147,9 @@ def _citation_problem(citations, tool_outputs: dict) -> Rejection | None:
     if len(set(citations)) != len(citations):
         return Rejection("duplicate_citation", "duplicate citation")
     for cid in citations:
+        if cid in skipped:
+            return Rejection("unknown_evidence", f"cited output {cid!r} was not collected in this "
+                                                 f"run, so nothing backs the claim: {skipped[cid]}")
         if cid not in tool_outputs:
             return Rejection("unknown_evidence", f"fabricated citation {cid!r}: "
                                                  "no such tool output was captured in this run")
@@ -257,12 +261,12 @@ def _root_cause(cause: str, cited: dict) -> tuple[str | None, Rejection | None]:
                            "retry-storm evidence chain is incomplete in the cited telemetry")
 
 
-def _verified_text(claim: Claim, tool_outputs: dict) -> tuple[str | None, Rejection | None]:
+def _verified_text(claim: Claim, tool_outputs: dict, skipped: dict) -> tuple[str | None, Rejection | None]:
     kind, facts = claim.kind, claim.facts
     if (not isinstance(claim.text, str) or not claim.text.strip() or len(claim.text) > _MAX_TEXT
             or not isinstance(kind, str) or not isinstance(facts, dict)):
         return None, Rejection("invalid_claim", "invalid claim field types")
-    problem = _citation_problem(claim.citations, tool_outputs)
+    problem = _citation_problem(claim.citations, tool_outputs, skipped)
     if problem:
         return None, problem
     if not _valid_facts(kind, facts):
@@ -323,7 +327,7 @@ def _match_evidence(kind: str, facts: dict, cited: dict) -> tuple[str | None, Re
 
 def verify_claim(claim: Claim, tool_outputs: dict) -> str | None:
     """Check whether the structured claim has support in its citations."""
-    rejection = _verified_text(claim, tool_outputs)[1]
+    rejection = _verified_text(claim, tool_outputs, {})[1]
     return rejection.reason if rejection else None
 
 
@@ -360,10 +364,13 @@ def _rejected_record(claim: Claim, rejection: Rejection) -> dict:
                           for cid in citations[:_MAX_CITATIONS] if isinstance(cid, str)]}
 
 
-def verify_all(claims: list[Claim], tool_outputs: dict) -> tuple[list[Claim], list[dict]]:
+def verify_all(claims: list[Claim], tool_outputs: dict,
+               skipped: dict[str, str] | None = None) -> tuple[list[Claim], list[dict]]:
+    """Split claims into shipped and rejected. `skipped` maps outputs the run
+    chose not to collect to the reason, so they are not called made up."""
     shipped, rejected = [], []
     for claim in claims:
-        text, rejection = _verified_text(claim, tool_outputs)
+        text, rejection = _verified_text(claim, tool_outputs, skipped or {})
         if rejection is None:
             shipped.append(replace(claim, text=text))
         else:
