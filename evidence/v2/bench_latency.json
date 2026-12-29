@@ -1,0 +1,103 @@
+{
+  "benchmark": "stub latency, in process",
+  "measured_at": "2026-12-29T01:08:42+00:00",
+  "environment": {
+    "python": "3.12.3",
+    "system": "Linux",
+    "machine": "x86_64",
+    "cpus": 4
+  },
+  "groups": {
+    "normal": {
+      "runs": 100,
+      "measured": 100,
+      "limit_ms": 500.0,
+      "first_run_ms": 6.628,
+      "latency_ms": {
+        "total": {
+          "p50": 4.285,
+          "p95": 4.459,
+          "max": 12.609
+        },
+        "triage": {
+          "p50": 0.079,
+          "p95": 0.092,
+          "max": 0.12
+        },
+        "collect": {
+          "p50": 3.128,
+          "p95": 3.271,
+          "max": 4.747
+        },
+        "draft": {
+          "p50": 0.212,
+          "p95": 0.233,
+          "max": 0.277
+        },
+        "verify": {
+          "p50": 0.68,
+          "p95": 0.727,
+          "max": 8.979
+        },
+        "report": {
+          "p50": 0.064,
+          "p95": 0.073,
+          "max": 0.095
+        },
+        "counterfactual": {
+          "p50": 0.339,
+          "p95": 0.383,
+          "max": 8.605
+        }
+      },
+      "failures": [],
+      "passed": true
+    },
+    "tool_failure": {
+      "runs": 50,
+      "measured": 50,
+      "limit_ms": 1500.0,
+      "first_run_ms": 205.95,
+      "latency_ms": {
+        "total": {
+          "p50": 206.705,
+          "p95": 210.1,
+          "max": 210.668
+        },
+        "triage": {
+          "p50": 0.114,
+          "p95": 0.17,
+          "max": 0.184
+        },
+        "collect": {
+          "p50": 204.965,
+          "p95": 207.511,
+          "max": 208.071
+        },
+        "draft": {
+          "p50": 0.435,
+          "p95": 0.726,
+          "max": 0.758
+        },
+        "verify": {
+          "p50": 0.846,
+          "p95": 1.291,
+          "max": 1.308
+        },
+        "report": {
+          "p50": 0.075,
+          "p95": 0.122,
+          "max": 0.125
+        },
+        "counterfactual": {
+          "p50": 0.384,
+          "p95": 0.572,
+          "max": 0.614
+        }
+      },
+      "failures": [],
+      "passed": true
+    }
+  },
+  "passed": true
+}
