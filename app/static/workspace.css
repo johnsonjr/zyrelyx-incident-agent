@@ -30,6 +30,7 @@ main.wrap { padding-block: 2rem 3rem; }
 footer { border-top: 1px solid var(--line); font-size: .9rem; color: var(--soft); }
 
 .hero > p { max-width: 62ch; margin-top: .8rem; font-size: 1.08rem; color: var(--soft); }
+.hero + p { margin-top: 1rem; }
 .actions { display: flex; flex-wrap: wrap; gap: .7rem; margin-top: 1.3rem; }
 button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid transparent; padding: .7rem 1.2rem; font-weight: 600; }
 .primary { background: var(--action); color: #fff; }
