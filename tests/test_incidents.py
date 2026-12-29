@@ -5,7 +5,8 @@ import json
 import pytest
 
 from app.incidents import INCIDENTS
-from app.pipeline import BASE_ALERT
+from app.llm import StubLLM
+from app.pipeline import BASE_ALERT, run_incident
 from app.telemetry import TelemetryService, collect_all
 
 
@@ -70,3 +71,13 @@ def test_reading_an_incident_twice_gives_equal_and_separate_copies():
     first["logs:payments-api"][0]["msg"] = "edited"
     first["metrics:pool"]["series"]["pool_active"][0]["value"] = -1
     assert json.dumps(collect_all("INC-002")) == json.dumps(second)
+
+
+def test_one_alert_ends_in_four_different_causes():
+    causes = {}
+    for incident in INCIDENTS:
+        report = run_incident(client=StubLLM(), incident=incident)
+        assert report["alert"] == BASE_ALERT and report["outcome"] == "cause_confirmed"
+        causes[incident] = [claim["facts"]["cause"] for claim in report["claims_shipped"] if claim["kind"] == "root_cause"]
+    assert causes == {"INC-001": ["retry_storm_pool_saturation"], "INC-002": ["tls_expiry"],
+                      "INC-003": ["db_crash"], "INC-004": ["traffic_surge"]}
