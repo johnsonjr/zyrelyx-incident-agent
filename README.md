@@ -285,17 +285,26 @@ read -rs OPENROUTER_API_KEY && export OPENROUTER_API_KEY
 The estimate for the defaults is about $0.55, at OpenRouter's prices on Dec 29,
 2026. How the limit works:
 
-- Before each call, the most it could cost is added to what is already spent. If
-  that passes the budget, the call isn't sent. A model whose estimate no longer
-  fits is skipped, and the skip is recorded.
-- Each request caps its output and its price, and goes only to providers that
-  respect the output cap.
+- Before each call, the most it could cost is set aside: a token for every byte of
+  the prompt, at the highest price listed for one, and the longest reply allowed. If
+  that doesn't fit what is left, the call isn't sent.
+- Each request caps its reply, and goes only to providers that respect the cap.
+- A request can also cap the price of a prompt and of a reply, but not the price of
+  writing a prompt to a cache, which some providers do unasked. So it names the
+  providers that may answer: those whose every price is listed, and none higher than
+  what was set aside. That list is read just before a model's first call.
+- A model is skipped, and the skip is recorded, if its estimate no longer fits or no
+  provider's prices are known to fit.
 - A call that times out or doesn't report its cost counts at its worst case.
 - `ledger.jsonl` keeps the total between runs. Running the command again keeps the
   answers it has and asks only for the missing ones.
 - Stay on one commit until the run is complete. Answers from other code are set
   aside and asked for again, out of the same budget.
-- An OpenRouter key with its own $1 credit limit is a second cap, outside this code.
+
+**What this can't rule out:** a provider that raises its cache price after the list
+was read, or that bills more than it lists. The harness stops that model after the
+first such call, but that call is already paid. So give the OpenRouter key a credit
+limit of its own. That is the outer cap, and it doesn't depend on this code.
 
 Results go to `evidence/v2/live/`: a file per model with every rejected claim and
 its reason, and a comparison of shipped and rejected counts, cost and time. If a

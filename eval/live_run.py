@@ -29,8 +29,8 @@ from app.scenarios import alert_for, incident_for, load_suite
 from app.telemetry import collect_all
 from eval import live_report
 from eval.run_eval import RunStopped, drafted_rejections, run_scenario
-from eval.spend import (BASELINE, DEFAULT_MODELS, PINNED, PINNED_ON, Ledger, MeteredOpenRouter, Model, per_million,
-                        price_list, step)
+from eval.spend import (BASELINE, DEFAULT_MODELS, PINNED, PINNED_ON, Ledger, MeteredOpenRouter, Model, ModelStopped,
+                        on_known_endpoints, per_million, price_list, step)
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "evidence" / "v2" / "live"
@@ -379,13 +379,22 @@ def run(models: list[Model], entries: list[dict], requests: dict[str, list], led
             need = estimate(model, [request for sid in missing for request in requests[sid]])
             left = ledger.budget - ledger.spent
             print(f"\n{model.id}", flush=True)
+            skipped = None
             if need > left:
-                note = (f"Skipped: about ${need:.2f} was needed for {len(missing)} scenarios and "
-                        f"${left:.2f} of the ${ledger.budget:.2f} budget was left.")
-                print(f"  {note}", flush=True)
-                _save(out, data, selected, note, skipped=True)
+                skipped = (f"about ${need:.2f} was needed for {len(missing)} scenarios and "
+                           f"${left:.2f} of the ${ledger.budget:.2f} budget was left")
+            elif missing:
+                try:
+                    model = on_known_endpoints(model)
+                except ModelStopped as reason:
+                    skipped = str(reason)
+            if skipped:
+                print(f"  Skipped: {skipped}.", flush=True)
+                _save(out, data, selected, f"Skipped: {skipped}.", skipped=True)
                 continue
-            stopped = ask_model(model, entries, ledger, data, lambda: _save(out, data, selected, "Interrupted."))
+            stopped = None
+            if missing:
+                stopped = ask_model(model, entries, ledger, data, lambda: _save(out, data, selected, "Interrupted."))
             _save(out, data, selected, f"Stopped early: {stopped}." if stopped else None)
     finally:
         comparison = compare(out, ledger)

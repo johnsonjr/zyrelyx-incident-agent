@@ -2,8 +2,8 @@
 
 A request is sent only if its worst case still fits the budget. The worst case is
 one token per byte of the request, plus a margin for what the provider adds, plus
-the whole output limit. The request itself holds OpenRouter to those prices and
-to providers that respect the limit.
+the whole output limit, each at the highest price listed for it. The request itself
+holds OpenRouter to providers that respect the limit and list no higher price.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,6 +27,7 @@ from eval.run_eval import RunStopped
 MODELS_URL = "https://openrouter.ai/api/v1/models"
 _LIST_LIMIT_BYTES = 20_000_000
 _EXTRA_PROMPT_TOKENS = 500
+_LONGEST_PROMPT = 30_000  # tokens; prices that start above it are left out, so a longer one is never sent
 # Refused before a model ran. All but a rate limit would happen again.
 _REFUSED = {400, 401, 402, 403, 404, 413, 422, 429}
 _RATE_LIMITED = 429
@@ -48,9 +49,11 @@ class Model:
     id: str
     prompt: float
     completion: float
-    cache_write: float = 0.0
+    prompt_at_most: float  # a provider may cache a prompt unasked, and charge more for that
     request: float = 0.0
     effort: str | None = None
+    endpoints: tuple[str, ...] = ()  # the only ones that may answer
+    ignored: tuple[str, ...] = ()
 
     def options(self) -> dict:
         """What every request adds to the app's own fields."""
@@ -59,6 +62,7 @@ class Model:
             "require_parameters": True,
             "max_price": {"prompt": per_million(self.prompt), "completion": per_million(self.completion),
                           "request": self.request},
+            "only": list(self.endpoints), **({"ignore": list(self.ignored)} if self.ignored else {}),
         }
         return {"provider": provider, **({"reasoning": {"effort": self.effort}} if self.effort else {})}
 
@@ -66,17 +70,18 @@ class Model:
         return prompt_tokens * self.prompt + completion_tokens * self.completion + self.request
 
     def worst_case(self, request_bytes: int, max_tokens: int) -> float:
-        # A provider can charge its cache-write price for a prompt it chooses to cache.
-        return ((request_bytes + _EXTRA_PROMPT_TOKENS) * max(self.prompt, self.cache_write)
-                + max_tokens * self.completion + self.request)
+        prompt = request_bytes + _EXTRA_PROMPT_TOKENS
+        if prompt > _LONGEST_PROMPT:
+            return math.inf
+        return prompt * self.prompt_at_most + max_tokens * self.completion + self.request
 
 
 def per_million(price: float) -> float:
     return round(price * 1e6, 6)
 
 
-def _pinned(name: str, prompt: float, completion: float, cache_write: float, effort: str | None) -> Model:
-    return Model(name, prompt / 1e6, completion / 1e6, cache_write / 1e6, effort=effort)
+def _pinned(name: str, prompt: float, completion: float, prompt_at_most: float, effort: str | None) -> Model:
+    return Model(name, prompt / 1e6, completion / 1e6, prompt_at_most / 1e6, effort=effort)
 
 
 DEFAULT_MODELS = ("anthropic/claude-sonnet-5.6", "google/gemini-helium", "openai/gpt-6.2-sol")
@@ -84,44 +89,79 @@ BASELINE = "anthropic/claude-haiku-4.5"
 # From OpenRouter's model list on this day, for when the list can't be read.
 PINNED_ON = "Dec 29, 2026"
 PINNED = {model.id: model for model in (
-    _pinned("anthropic/claude-sonnet-5.6", 2, 10, 2.5, "low"),
-    _pinned("google/gemini-helium", 1.5, 7.5, 0, "low"),
+    _pinned("anthropic/claude-sonnet-5.6", 2, 10, 4, "low"),
+    _pinned("google/gemini-helium", 1.5, 7.5, 1.5, "low"),
     _pinned("openai/gpt-6.2-sol", 2, 10, 2.5, "low"),
-    _pinned(BASELINE, 1, 5, 1.25, None))}
+    _pinned(BASELINE, 1, 5, 2, None))}
 
 
 def _amount(value) -> bool:
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
 
 
-def _listed(entry: dict) -> Model:
-    # A model needs these two. The others are listed only where they apply.
-    prices = {"prompt": entry["pricing"]["prompt"], "completion": entry["pricing"]["completion"],
-              **{name: entry["pricing"].get(name) or 0
-                 for name in ("internal_reasoning", "input_cache_write", "request")}}
-    prices = {name: float(value) for name, value in prices.items()}
-    if not all(map(_amount, prices.values())):  # -1 stands for a price that varies
-        raise ValueError("no fixed price")
-    efforts = (entry.get("reasoning") or {}).get("supported_efforts") or []
-    return Model(entry["id"], prices["prompt"], max(prices["completion"], prices["internal_reasoning"]),
-                 prices["input_cache_write"], prices["request"], "low" if "low" in efforts else None)
+def _charges(pricing: dict) -> dict[str, float]:
+    """The highest price listed for each thing a request can be billed for. These
+    requests are text without tools, so images, audio and searches are left out."""
+    tables = [{"request": 0, **pricing}, *(entry for entry in pricing.get("overrides") or []
+                                           if not entry.get("min_prompt_tokens", 0) >= _LONGEST_PROMPT)]
+
+    def highest(*names: str) -> float:
+        prices = [float(table[name]) for table in tables for name in names if name in table]
+        if not all(map(_amount, prices)):  # -1 stands for a price that varies
+            raise ValueError("no fixed price")
+        return max(prices)
+
+    cached = {name for table in tables for name in table if name.startswith("input_cache")}
+    return {"prompt": highest("prompt"), "prompt_at_most": highest("prompt", *cached),
+            "completion": highest("completion", "internal_reasoning"), "request": highest("request")}
 
 
-def price_list(timeout: float = 20.0) -> dict[str, Model] | None:
-    """OpenRouter's public model list, or None if it can't be read. Sends no key."""
+def _read(path: str = "", timeout: float = 20.0):
+    """One of OpenRouter's public lists, or None if it can't be read. Sends no key."""
     try:
-        with urllib.request.urlopen(MODELS_URL, timeout=timeout) as response:
-            entries = json.loads(response.read(_LIST_LIMIT_BYTES))["data"]
+        with urllib.request.urlopen(MODELS_URL + path, timeout=timeout) as response:
+            return json.loads(response.read(_LIST_LIMIT_BYTES))["data"]
     except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
         return None
-    models = {}
+
+
+def price_list() -> dict[str, Model] | None:
+    """Every model with a fixed price, or None if OpenRouter's list can't be read."""
+    entries, models = _read(), {}
     for entry in entries if isinstance(entries, list) else []:
         try:
-            model = _listed(entry)
+            efforts = (entry.get("reasoning") or {}).get("supported_efforts") or []
+            models[entry["id"]] = Model(entry["id"], **_charges(entry["pricing"]),
+                                        effort="low" if "low" in efforts else None)
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
-        models[model.id] = model
     return models or None
+
+
+def on_known_endpoints(model: Model) -> Model:
+    """The model, held to the endpoints that list no price above its own. A request can
+    limit what a prompt, a reply and a call cost, but not what writing a cache costs."""
+    def fits(endpoint: dict) -> bool:
+        try:
+            prices = _charges(endpoint["pricing"])
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return False
+        # Naming a faster or slower tier would opt in to it, and time something else.
+        return not endpoint.get("service_tier") and all(prices[name] <= getattr(model, name) for name in prices)
+
+    listed = _read(f"/{model.id}/endpoints")
+    try:
+        found = [(endpoint["tag"], fits(endpoint)) for endpoint in listed["endpoints"]]
+    except (KeyError, TypeError):
+        raise ModelStopped("OpenRouter's list of its providers could not be read, "
+                           "so what a call could cost is not known") from None
+    others = {tag for tag, good in found if not good}
+    known = {tag for tag, _ in found} - others
+    if not known:
+        raise ModelStopped("none of its providers lists prices within what is set aside for a call")
+    # A provider's name also stands for its variants and regions, so the ones that don't fit are named.
+    return replace(model, endpoints=tuple(sorted(known)),
+                   ignored=tuple(sorted(tag for tag in others if any(tag.startswith(f"{name}/") for name in known))))
 
 
 class Ledger:
@@ -204,6 +244,8 @@ class MeteredOpenRouter(OpenRouterLLM):
 
     def __init__(self, model: Model, ledger: Ledger, timeout: float):
         super().__init__(model.id)
+        if not model.endpoints:
+            raise ValueError(f"{model.id} was not held to known endpoints, so what a call could cost is not known")
         self.key = self.key.strip()
         self.charges, self.ledger, self.timeout = model, ledger, timeout
         self.request_options = model.options()

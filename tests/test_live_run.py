@@ -20,16 +20,70 @@ KEY = "sk-or-v1-0123456789abcdef-not-a-real-key"
 SONNET, GEMINI, SOL = spend.DEFAULT_MODELS
 
 
+def endpoint(tag, prompt, completion, tier=None, **others):
+    """One entry of a model's endpoint list, from prices in USD per million tokens."""
+    pricing = {name: f"{price / 1e6:.12f}" for name, price in {"prompt": prompt, "completion": completion, **others}.items()}
+    return {"tag": tag, "service_tier": tier, "pricing": pricing}
+
+
+def _endpoints():
+    """Lists shaped like OpenRouter's, with the prices it had on Dec 29, 2026."""
+    hosts = ("google-vertex/global", "azure/global", "amazon-bedrock/global", "anthropic")
+    listed = {
+        SONNET: [endpoint(tag, 2, 10, input_cache_read=0.1, input_cache_write=2.5, input_cache_write_1h=4) for tag in hosts],
+        GEMINI: [endpoint(tag, prompt, 5 * prompt, tier, internal_reasoning=5 * prompt, input_cache_read=prompt / 20)
+                 for tag, prompt, tier in (("google-vertex/global", 1.5, None), ("google-ai-studio", 1.5, None),
+                                           ("google-ai-studio/flex", 0.75, "flex"), ("google-ai-studio/priority", 2.7, "priority"))],
+        SOL: [endpoint(tag, prompt, 5 * prompt, tier, input_cache_read=prompt / 20, input_cache_write=1.25 * prompt)
+              for tag, prompt, tier in (("google-vertex/global", 2, None), ("openai", 2, None), ("openai/fast", 4, "priority"))],
+        spend.BASELINE: [endpoint(tag, 1, 5, input_cache_read=0.1, input_cache_write=1.25, input_cache_write_1h=2) for tag in hosts],
+    }
+    for one in listed[SOL]:
+        one["pricing"]["overrides"] = [{"min_prompt_tokens": 272_000, "prompt": "0.000004", "input_cache_write": "0.000005"}]
+    return listed
+
+
+def _dearest(one, *names):
+    """The highest of an endpoint's prices for a short prompt, whatever the time of day."""
+    tables = [one["pricing"], *(entry for entry in one["pricing"].get("overrides", []) if "min_prompt_tokens" not in entry)]
+    return max((float(table[name]) for table in tables for name in names if name in table), default=0.0)
+
+
+def _full_bill(one, body):
+    """The most an endpoint can charge: a token for every byte, billed the dearest way, and the longest reply."""
+    prompt = _dearest(one, "prompt", "input_cache_read", "input_cache_write", "input_cache_write_1h")
+    reply = _dearest(one, "completion", "internal_reasoning")
+    return len(json.dumps(body).encode()) * prompt + body["max_tokens"] * reply + _dearest(one, "request")
+
+
+def _route(listed, body):
+    """The dearest endpoint that OpenRouter's documented routing rules allow."""
+    rules = body["provider"]
+    only, ignore, limits = rules.get("only"), rules.get("ignore", []), rules["max_price"]
+
+    def named(tag, slugs):  # a provider's slug stands for its variants and regions too
+        return any(tag == slug or tag.startswith(f"{slug}/") for slug in slugs)
+
+    allowed = [one for one in listed if (only is None or named(one["tag"], only)) and not named(one["tag"], ignore)
+               and (one["service_tier"] is None or one["tag"] in (only or []))
+               and all(_dearest(one, name) * unit <= limits[name] * (1 + 1e-9)
+                       for name, unit in (("prompt", 1e6), ("completion", 1e6), ("request", 1)))]
+    if not allowed:
+        raise http_error(404, "No endpoints found that can handle the requested parameters.")
+    return max(allowed, key=lambda one: _full_bill(one, body))
+
+
 class FakeOpenRouter:
-    """Stands in for urlopen: the public price list, and calls answered by the stub."""
+    """Stands in for urlopen: the public price lists, and calls answered by the stub."""
 
     def __init__(self):
         self.sent: list[dict] = []
+        self.served: list[dict] = []
         self.billed = 0.0
-        self.models = [{"id": m.id, "pricing": {"prompt": str(m.prompt), "completion": str(m.completion),
-                                                "input_cache_write": str(m.cache_write)},
-                        "reasoning": {"supported_efforts": ["high", "low"] if m.effort else []}}
-                       for m in spend.PINNED.values()]
+        self.endpoints = _endpoints()
+        self.models = [{"id": name, "pricing": dict(listed[0]["pricing"]),
+                        "reasoning": {"supported_efforts": [] if name == spend.BASELINE else ["high", "low"]}}
+                       for name, listed in self.endpoints.items()]
         self.edit = lambda claims, body: claims  # what the model gets wrong
         self.before = lambda body: None  # raise here to fail a call
         self.usage = lambda body, cost: {"prompt_tokens": 900, "completion_tokens": 700, "cost": cost,
@@ -38,13 +92,15 @@ class FakeOpenRouter:
 
     def __call__(self, request, timeout=None):
         if isinstance(request, str):
-            assert request == spend.MODELS_URL
-            if self.models is None:
+            model = request.removeprefix(spend.MODELS_URL).removesuffix("/endpoints").strip("/")
+            data = {"endpoints": self.endpoints[model]} if model else self.models
+            if data in (None, {"endpoints": None}):
                 raise urllib.error.URLError(socket.gaierror("no network"))
-            return Reply({"data": self.models})
+            return Reply({"data": data})
         assert request.get_header("Authorization") == f"Bearer {KEY}"
         body = json.loads(request.data)
         self.sent.append(body)
+        self.served.append(_route(self.endpoints[body["model"]], body))
         self.before(body)
         system, user = (message["content"] for message in body["messages"])
         answer = stub.triage(json.loads(user)) if "TRIAGE" in system else stub.draft(user)
@@ -54,6 +110,9 @@ class FakeOpenRouter:
         self.billed += cost
         return Reply({"id": f"gen-{len(self.sent)}", "provider": "Fake", "usage": self.usage(body, cost), "choices": [
             {"finish_reason": "stop", "message": {"content": "```json\n" + json.dumps(answer) + "\n```"}}]})
+
+    def full_bill(self, body):
+        return _full_bill(self.served[-1], body)
 
     def models_called(self):
         return list(dict.fromkeys(body["model"] for body in self.sent))
@@ -163,14 +222,20 @@ def test_three_models_run_in_order_under_one_budget(evaluate, openrouter, tmp_pa
 
 def test_every_request_is_held_to_its_price_and_its_limit(evaluate, openrouter):
     evaluate("--baseline")
+    dearer_variants = {GEMINI: ["google-ai-studio/flex", "google-ai-studio/priority"], SOL: ["openai/fast"]}
     for body in openrouter.sent:
-        model = spend.PINNED[body["model"]]
-        assert body["provider"] == {"require_parameters": True, "max_price": {
-            "prompt": spend.per_million(model.prompt), "completion": spend.per_million(model.completion), "request": 0}}
+        model, ignored = spend.PINNED[body["model"]], dearer_variants.get(body["model"])
+        assert body["provider"] == {
+            "require_parameters": True, "max_price": {
+                "prompt": spend.per_million(model.prompt), "completion": spend.per_million(model.completion), "request": 0},
+            "only": sorted(one["tag"] for one in openrouter.endpoints[body["model"]] if one["service_tier"] is None),
+            **({"ignore": ignored} if ignored else {})}
         assert body["max_tokens"] == (agents.TRIAGE_TOKENS if "TRIAGE" in body["messages"][0]["content"] else agents.DRAFT_TOKENS)
         assert body.get("reasoning") == ({"effort": "low"} if model.effort else None)
         # Two of the models don't take a temperature, and unsupported fields exclude providers.
         assert set(body) - {"reasoning"} == {"model", "messages", "max_tokens", "provider"}
+        # Nor does anything ask for a cache to be written, which takes a field here or in a message's content.
+        assert all(set(message) == {"role", "content"} and type(message["content"]) is str for message in body["messages"])
 
 
 def test_the_baseline_is_off_unless_asked_for(evaluate, openrouter):
@@ -291,21 +356,81 @@ def test_checking_an_empty_folder_is_an_error(tmp_path):
 
 # ---------------------------------------------------------------- the budget
 
-@pytest.mark.parametrize("model", spend.PINNED.values(), ids=lambda model: model.id)
+@pytest.mark.parametrize("model", spend.PINNED)
 @pytest.mark.parametrize("prompt_bytes, limit", [(1, 1), (700, 1500), (12_000, 4000)])
 def test_the_worst_case_covers_every_way_to_be_billed(model, prompt_bytes, limit):
-    dearest = max(model.prompt, model.cache_write)
-    assert model.worst_case(prompt_bytes, limit) > prompt_bytes * dearest + limit * model.completion
+    body = {"max_tokens": limit, "messages": "x" * prompt_bytes}
+    dearest = max(_full_bill(one, body) for one in _endpoints()[model] if one["service_tier"] is None)
+    assert spend.PINNED[model].worst_case(len(json.dumps(body)), limit) > dearest
+
+
+DEARER = {
+    "cache writes": {"input_cache_write": "0.00005"},
+    "one-hour cache writes": {"input_cache_write_1h": "0.00005"},
+    "cache reads": {"input_cache_read": "0.00005"},
+    "reasoning": {"internal_reasoning": "0.00005"},
+    "requests": {"request": "0.2"},
+    "cache writes at some hours": {"overrides": [{"utc_start": 100, "utc_end": 1500, "input_cache_write": "0.00005"}]},
+}
+
+
+@pytest.mark.parametrize("prices", DEARER.values(), ids=DEARER)
+@pytest.mark.parametrize("tag", ["acme", "openai/eu"])  # a provider of its own, or a region of one that is fine
+def test_an_endpoint_that_can_bill_more_than_was_set_aside_gets_no_call(evaluate, openrouter, tmp_path, tag, prices):
+    dearer = endpoint(tag, 2, 10)
+    dearer["pricing"].update(prices)
+    openrouter.endpoints[SOL].append(dearer)
+    openrouter.cost = openrouter.full_bill
+    model, = evaluate("--models", SOL)["models"]
+    set_aside, billed = ([line["counted_usd"] for line in ledger_lines(tmp_path) if line["event"] == event]
+                         for event in ("sent", "settled"))
+    assert model["status"] == "complete" and len(billed) == 14 and dearer not in openrouter.served
+    assert all(cost < most for cost, most in zip(billed, set_aside, strict=True))
+
+
+UNKNOWN = [{"input_cache_write": "varies"}, {"input_cache_write": None}, {"prompt": "-1"}, {"completion": "nan"},
+           {"overrides": "none"}, {"overrides": [{"min_prompt_tokens": 10_000, "input_cache_write": "0.00005"}]}]
+
+
+@pytest.mark.parametrize("pricing", [*({**endpoint("acme", 2, 10)["pricing"], **prices} for prices in UNKNOWN), {}, None])
+def test_an_endpoint_without_a_known_price_is_left_out(openrouter, pricing):
+    openrouter.endpoints[SOL] += [{"tag": "acme", "pricing": pricing}, endpoint("other", 2, 10)]
+    assert spend.on_known_endpoints(spend.PINNED[SOL]).endpoints == ("google-vertex/global", "openai", "other")
+    # Two entries can share a name, and then a request can't tell them apart.
+    openrouter.endpoints[SOL].append(endpoint("acme", 2, 10))
+    assert "acme" not in spend.on_known_endpoints(spend.PINNED[SOL]).endpoints
+
+
+@pytest.mark.parametrize("listed, why", [
+    ([endpoint("acme", 2, 10, input_cache_write=50)], "none of its providers"), ([], "none of its providers"),
+    (None, "could not be read"), ("text", "could not be read"), ([{"pricing": {}}], "could not be read")])
+def test_a_model_is_skipped_when_what_it_could_cost_is_not_known(evaluate, openrouter, listed, why):
+    openrouter.endpoints[SONNET] = listed
+    sonnet, gemini = evaluate("--models", SONNET, GEMINI, code=1)["models"]
+    assert (sonnet["status"], sonnet["cost_usd"]) == ("skipped", 0) and why in sonnet["note"]
+    assert openrouter.models_called() == [GEMINI] and gemini["status"] == "complete"
+
+
+def test_nothing_can_be_sent_outside_known_prices(openrouter, tmp_path):
+    ledger = spend.Ledger(tmp_path / "ledger.jsonl", 1.0)
+    with pytest.raises(ValueError, match="not held to known endpoints"):
+        spend.MeteredOpenRouter(spend.PINNED[SOL], ledger, 5)
+    client = spend.MeteredOpenRouter(spend.on_known_endpoints(spend.PINNED[SOL]), ledger, 5)
+    with pytest.raises(spend.BudgetExceeded):  # OpenAI's prices rise for very long prompts
+        client.complete_json(agents.DRAFT_SYSTEM, "x" * 30_000)
+    assert openrouter.sent == []
 
 
 @pytest.mark.parametrize("seed", range(25))
 def test_the_real_bill_never_passes_the_budget(openrouter, tmp_path, seed, capsys):
-    """Any mix of costs up to the worst case, failures and missing bills."""
+    """Any mix of endpoint prices, bills up to the most each endpoint can charge, failures and missing bills."""
     rng = random.Random(seed)
-    budget = rng.uniform(0.02, 0.5)
-
-    def worst(body):
-        return spend.PINNED[body["model"]].worst_case(len(json.dumps(body).encode()), body["max_tokens"])
+    budget = rng.uniform(0.05, 0.5)
+    chosen = ["--models", *rng.sample(spend.DEFAULT_MODELS, 3), "--scenarios", *rng.sample(live_run.SCENARIOS, 2)]
+    for one in (one for listed in openrouter.endpoints.values() for one in listed if rng.random() < 0.5):
+        price = rng.choice(["prompt", "completion", "internal_reasoning", "input_cache_read", "input_cache_write", "input_cache_write_1h"])
+        one["pricing"][price] = f"{rng.uniform(0.1, 60) / 1e6:.9f}"
+    worst = openrouter.full_bill
 
     def fail(body):
         counted = sum(call["counted_usd"] for call in {line["call"]: line for line in ledger_lines(tmp_path)}.values())
@@ -321,7 +446,7 @@ def test_the_real_bill_never_passes_the_budget(openrouter, tmp_path, seed, capsy
     openrouter.cost = lambda body: worst(body) * rng.choice([0.1, 0.5, 0.9, 1])
     openrouter.usage = lambda body, cost: rng.choice([{}, None, {"cost": None}, {"cost": cost}, {"cost": cost}, {"cost": cost}])
     for _ in range(2):
-        live_run.main(["--run", "--out", str(tmp_path), "--budget", str(budget)])
+        live_run.main(["--run", "--out", str(tmp_path), "--budget", str(budget), *chosen])
         counted = json.loads((tmp_path / "comparison.json").read_text())["counted_usd"]
         assert openrouter.billed <= counted + 1e-6 and counted <= budget + 1e-6
 
@@ -424,7 +549,7 @@ def test_an_interrupted_run_can_go_on_later(evaluate, openrouter, tmp_path):
 
 def _one_call(openrouter, tmp_path, model=SONNET):
     ledger = spend.Ledger(tmp_path / "ledger.jsonl", 1.0)
-    client = spend.MeteredOpenRouter(spend.PINNED[model], ledger, 5)
+    client = spend.MeteredOpenRouter(spend.on_known_endpoints(spend.PINNED[model]), ledger, 5)
     try:
         client.complete_json(agents.TRIAGE_SYSTEM, '{"signal": "x"}', max_tokens=1500)
     except Exception as error:  # noqa: BLE001 - some of these calls are meant to fail
@@ -466,7 +591,8 @@ def test_only_calls_that_ran_no_model_are_free(openrouter, tmp_path, failure, bi
 
 
 def test_an_error_inside_a_successful_reply_is_named(openrouter, tmp_path, monkeypatch):
-    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: Reply({"error": {"message": "Provider overloaded"}}))
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout: openrouter(request) if isinstance(request, str)
+                        else Reply({"error": {"message": "Provider overloaded"}}))
     call, error = _one_call(openrouter, tmp_path)
     assert "openrouter reported an error: Provider overloaded" in str(error) and call["counted_usd"] > 0.015
 
