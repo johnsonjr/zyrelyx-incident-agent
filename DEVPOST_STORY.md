@@ -58,7 +58,7 @@ There are two sets of measurements, and they are kept apart. **v2**, the current
 - **Claim injection: 10/10 caught**, and every registered false claim added to an eval scenario was rejected for the expected reason. These were written by hand, so the answer key is the stronger test.
 - **Scenario suites:** 15/15 pass in `--suite v3`, which adds the three new incidents, a false alarm and a misleading alert. 10/10 pass with the corrected `s05` expectation (`--suite v2`). The original pre-registration (`--suite v1`) still gives 9/10, with `s05` failing as published.
 - **Citation, citation-support and completion rates:** 1.0 in all three suites.
-- **Latency, in process:** p50 5.11 ms, p95 5.96 ms and max 12.15 ms over 100 retry-storm runs with three false claims each. Runs that absorb two injected tool failures take 206.99 ms at p50, 210.78 ms at p95 and 211.44 ms at most over 50 runs, nearly all of it deliberate waiting before retries.
+- **Latency, in process:** p50 10.69 ms, p95 20.98 ms and max 32.95 ms over 100 retry-storm runs with three false claims each. Runs that absorb two injected tool failures take 214.41 ms at p50, 226.19 ms at p95 and 244.32 ms at most over 50 runs, nearly all of it deliberate waiting before retries.
 
 These times contain no model calls, so they measure the pipeline and verifier, not a live agent. Reports: `evidence/v2/`.
 

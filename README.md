@@ -337,12 +337,13 @@ limit. The recorded run, on a 4-CPU Linux x86_64 machine:
 
 | In-process run time | Runs | p50 | p95 | max |
 |---|---|---|---|---|
-| Retry storm with three false claims | 100 | 5.11 ms | 5.96 ms | 12.15 ms |
-| The same, with two injected tool failures | 50 | 206.99 ms | 210.78 ms | 211.44 ms |
+| Retry storm with three false claims | 100 | 10.69 ms | 20.98 ms | 32.95 ms |
+| The same, with two injected tool failures | 50 | 214.41 ms | 226.19 ms | 244.32 ms |
 
 About 200 ms of each failure run is deliberate waiting before retries. Verifying
-claims takes 1.25 ms at p50, about half of it writing the counterfactual notes. HTTP
-and page rendering are not included. Per-stage times are in
+claims takes 2.52 ms at p50, about half of it writing the counterfactual notes. HTTP
+and page rendering are not included. The machine is a shared VM, and its speed varies:
+earlier the same day, runs took half as long. Per-stage times are in
 [the full report](evidence/v2/bench_latency.md).
 
 Run the pipeline once (CLI):

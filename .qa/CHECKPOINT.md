@@ -26,7 +26,7 @@
 | `python -m eval.run_eval --provider stub --suite v1` | [9 of 10](../evidence/v2/eval_suite_v1.md), `s05` fails as registered |
 | `python -m eval.breaker` | [Failures absorbed, 10 of 10 false claims and 93 of 93 altered facts caught, 16 of 16 causes judged right](../evidence/v2/breaker_results.md) |
 | `python -m eval.oracle` | [0 of 9,480 false claims shipped, 0 of 2,930 true claims rejected](../evidence/v2/oracle.md) |
-| `python -m eval.bench_latency` | [Normal runs p95 5.96 ms, tool-failure runs p95 210.78 ms](../evidence/v2/bench_latency.md) |
+| `python -m eval.bench_latency` | [Normal runs p95 20.98 ms, tool-failure runs p95 226.19 ms](../evidence/v2/bench_latency.md) |
 | Compose stack and `scripts/smoke_check.py` | Healthy, 5 of 5 checks |
 
 ## Readiness
