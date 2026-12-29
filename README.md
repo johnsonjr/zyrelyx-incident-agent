@@ -175,10 +175,10 @@ Check the verifier against an answer key it did not write (no API calls):
 ```
 
 The scenario evals re-check shipped claims with the verifier itself, so they can't
-show that it is right. This one builds 99 seeded variants of the incident, some
-with a broken causal chain, and works out from the raw records which claims are
-true. In the recorded run, 0 of 4,780 false claims shipped and 0 of 1,520 true ones
-were rejected. All 1,540 true claims with one citation too many or too few were
+show that it is right. This one builds 196 seeded variants of the four
+incidents, some with a broken causal chain, and works out from the raw records
+which claims are true. In the recorded run, 0 of 9,483 false claims shipped and 0 of 2,929 true ones
+were rejected. All 2,951 true claims with one citation too many or too few were
 rejected too, which is the cost of the exact-citation rule. The variants and claims
 are generated, so this says nothing about real telemetry. See
 [the full report](evidence/v2/oracle.md).

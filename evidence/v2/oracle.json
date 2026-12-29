@@ -1,69 +1,101 @@
 {
-  "worlds": 100,
+  "worlds": 200,
   "seed": 2026,
   "groups": {
     "false": {
-      "claims": 4780,
+      "claims": 9483,
       "shipped": 0,
-      "rejected": 4780
+      "rejected": 9483
     },
     "bad citation": {
-      "claims": 4560,
+      "claims": 8787,
       "shipped": 0,
-      "rejected": 4560
+      "rejected": 8787
     },
     "true": {
-      "claims": 1520,
-      "shipped": 1520,
+      "claims": 2929,
+      "shipped": 2929,
       "rejected": 0
     },
     "near miss": {
-      "claims": 649,
-      "shipped": 649,
+      "claims": 1164,
+      "shipped": 1164,
       "rejected": 0
     },
     "loosely cited": {
-      "claims": 1540,
+      "claims": 2951,
       "shipped": 0,
-      "rejected": 1540
+      "rejected": 2951
     }
   },
   "by_kind": {
     "config": {
-      "true": 200,
+      "true": 204,
       "true wrong": 0,
-      "false": 400,
+      "false": 604,
       "false wrong": 0
     },
     "deploy": {
-      "true": 200,
+      "true": 292,
       "true wrong": 0,
-      "false": 600,
+      "false": 876,
       "false wrong": 0
     },
     "health": {
-      "true": 200,
-      "true wrong": 0,
-      "false": 200,
-      "false wrong": 0
-    },
-    "log_pattern": {
-      "true": 200,
+      "true": 400,
       "true wrong": 0,
       "false": 400,
       "false wrong": 0
     },
-    "metric_change": {
-      "true": 700,
+    "log_pattern": {
+      "true": 400,
       "true wrong": 0,
-      "false": 2800,
+      "false": 800,
+      "false wrong": 0
+    },
+    "metric_change": {
+      "true": 1400,
+      "true wrong": 0,
+      "false": 5436,
       "false wrong": 0
     },
     "root_cause": {
-      "true": 20,
+      "true": 44,
       "true wrong": 0,
-      "false": 380,
+      "false": 756,
       "false wrong": 0
+    },
+    "within_limit": {
+      "false": 611,
+      "false wrong": 0,
+      "true": 189,
+      "true wrong": 0
+    }
+  },
+  "by_cause": {
+    "retry_storm_pool_saturation": {
+      "true": 11,
+      "true wrong": 0,
+      "false": 189,
+      "false wrong": 0
+    },
+    "tls_expiry": {
+      "false": 189,
+      "false wrong": 0,
+      "true": 11,
+      "true wrong": 0
+    },
+    "db_crash": {
+      "false": 189,
+      "false wrong": 0,
+      "true": 11,
+      "true wrong": 0
+    },
+    "traffic_surge": {
+      "false": 189,
+      "false wrong": 0,
+      "true": 11,
+      "true wrong": 0
     }
   },
   "problems": 0,

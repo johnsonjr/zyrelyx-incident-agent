@@ -24,7 +24,7 @@ the one it was made from; `evidence/RECORDING_NOTES.md` covers that recording.
 | 3,920 against 500 | Observed and claimed retry peak | The `demo-wrongnum` card |
 | 10 of 10 | Scenarios passing the corrected suite | [Suite v2](evidence/v2/eval_suite_v2.md) |
 | 9 of 10 | Scenarios passing the original suite | [Suite v1](evidence/v2/eval_suite_v1.md) |
-| 0 of 4,780 | False claims that shipped, against an independent answer key | [Answer key report](evidence/v2/oracle.md) |
+| 0 of 9,483 | False claims that shipped, against an independent answer key | [Answer key report](evidence/v2/oracle.md) |
 | 4.46 ms | p95 run time, in process, over 100 runs | [Latency report](evidence/v2/bench_latency.md) |
 
 ## Beat 1: the problem (0:00–0:20)

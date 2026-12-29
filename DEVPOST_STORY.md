@@ -56,7 +56,7 @@ There are two sets of measurements, and they are kept apart. **v2**, the current
 
 ### v2, on the deterministic stub (Dec 29, 2026)
 
-- **Verifier against an independent answer key:** 0 of 4,780 false claims shipped, 0 of 4,560 badly cited claims shipped, and 0 of 1,520 true, correctly cited claims were rejected. The key is computed from the raw records, without the verifier's own checks, over the recorded incident and 99 seeded variants, some with a broken causal chain. **The cost:** all 1,540 true claims that cited one source too many or too few were rejected, because the citation rule is exact.
+- **Verifier against an independent answer key:** 0 of 9,483 false claims shipped, 0 of 8,787 badly cited claims shipped, and 0 of 2,929 true, correctly cited claims were rejected. The key is computed from the raw records, without the verifier's own checks, over the four recorded incidents and 196 seeded variants, some with a broken causal chain. **The cost:** all 2,951 true claims that cited one source too many or too few were rejected, because the citation rule is exact.
 - **Claim injection: 10/10 caught**, and every registered false claim added to the 10 eval scenarios was rejected for the expected reason. These ten were written by hand, and three of them name causes the verifier can never confirm, so the answer key above is the stronger test.
 - **Scenario suites:** 10/10 pass with the corrected `s05` expectation (`--suite v2`). The original pre-registration (`--suite v1`) still gives 9/10, with `s05` failing as published.
 - **Citation, citation-support and completion rates:** 1.0 in both suites.
