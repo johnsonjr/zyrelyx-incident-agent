@@ -46,12 +46,14 @@ every change is an addition:
 - `GET /contrast` shows one claim judged on different evidence.
 - There is a new kind of claim, `within_limit`: a metric stayed within its alert limit.
 
-Two behaviors changed:
+Three behaviors changed:
 
 - A plain `POST /run` ships 12 claims and rejects none. It used to ship 9 and reject
   3, because the stub planted three false ones in every draft.
 - `tls_expiry`, `db_crash` and `traffic_surge` can ship when the evidence supports
   them. They used to be rejected whatever it said.
+- A cause is rejected if missing readings leave it open, for example if retries may
+  have risen before the deploy. The readings on either side used to be enough.
 
 ## Eval results against v1
 

@@ -20,7 +20,7 @@ from app.llm import StubLLM
 from app.pipeline import run_incident
 from app.scenarios import alert_for, incident_for
 from app.server import app
-from app.telemetry import TelemetryService, ToolError
+from app.telemetry import TelemetryService, ToolError, collect_all
 from app.workspace import SCENARIOS, Selection, render_report_page
 
 client = TestClient(app)
@@ -301,6 +301,19 @@ def test_an_incomplete_chain_names_what_is_missing_and_that_the_window_was_short
     late = _reject("root_cause", STORM, {"cause": agents.ROOT_CAUSE}, window=["02:08", "02:30"],
                    diagnostic_scope="full")["counterfactual"]
     assert late["unmet_checks"][0] == "1. Deploy: a checkout-api deploy (here: none on record)"
+
+
+def test_missing_minutes_are_asked_for_and_never_filled_in():
+    outputs = collect_all("INC-004")
+    series = outputs["metrics:http"]["series"]
+    series["requests_per_min"] = [p for p in series["requests_per_min"] if not "02:10" <= p["ts"][11:16] <= "02:12"]
+    record = agents.verify_all([Claim("x", "-", "root_cause", ["metrics:clients", "metrics:http"],
+                                      {"cause": "traffic_surge"})], outputs)[1][0]
+    assert "rises between 02:10 and 02:13, and p99_ms passes 500 at 02:11" in record["reason"]
+    note = counterfactual(record, outputs, {"skipped_tools": [], "initial_tools": ["x"]})
+    assert note["condition"] == ("It would ship if the evidence were different here:\n"
+                                 "- requests_per_min at 02:11 and 02:12: 1,800, where there are none")
+    assert _ships("root_cause", record["citations"], record["facts"], _changed(outputs, note))
 
 
 def test_a_cause_that_no_edit_could_rescue_lists_its_checks_and_promises_nothing():

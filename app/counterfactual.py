@@ -380,8 +380,9 @@ def _in_words(changes: list[Change]) -> list[str]:
         if series:
             where = f"{series} at {_ids([change.at[11:16] for change in group])}"
             wanted = "no reading" if needed is None else number(needed)
-            instead = ("where there is none" if now == [None] else
-                       f"instead of {_ids(['none' if value is None else number(value) for value in now])}")
+            instead = (f"instead of {_ids(['none' if value is None else number(value) for value in now])}"
+                       if any(value is not None for value in now) else
+                       f"where there {'is' if len(now) == 1 else 'are'} none")
         else:
             where, wanted = f"{output} at {group[0].at[11:19]}", f"“{needed['msg']}”"
             instead = f"instead of “{now[0]['msg']}”" if now[0] else "which is not there"

@@ -7,10 +7,14 @@ is never told which incident it is reading.
 
 Passing means these checks hold, in this evidence. It does not mean that nothing
 else could explain the incident.
+
+A minute without a reading is unknown. It never counts toward the minutes a rule
+needs in a row, and right before a change it leaves open when the change came.
 """
 from __future__ import annotations
 
 import math
+import operator
 import re
 from datetime import datetime, timedelta
 from typing import NamedTuple
@@ -18,10 +22,11 @@ from typing import NamedTuple
 from .routing import LIMITS
 
 SPLIT = "02:08"  # readings before this minute count as normal
-SUSTAINED = 3  # readings in a row; one or two can be a slow collector or a blip
+SUSTAINED = 3  # minutes in a row; one or two can be a slow collector or a blip
 POOL_SIZE = 40
 STORM = 1000  # retries a minute
 SURGE = 1.5  # times the normal request volume
+STEP = timedelta(minutes=1)  # between readings; if two are further apart, some are missing
 
 
 class Check(NamedTuple):
@@ -83,8 +88,84 @@ def _average(points: list[dict]) -> float | None:
     return sum(values) / len(values) if values else None
 
 
-def _first(points: list[dict], test) -> int | None:
-    return next((i for i, p in enumerate(points) if test(p["value"])), None)
+class Onset(NamedTuple):
+    """When something set in, as far as the readings show. Reading `index` is the first to
+    have it, at `latest`. If readings are missing right before that, it can have set in
+    during any of them, from `earliest` on, which is None if there is no reading before."""
+    index: int
+    earliest: str | None
+    latest: str
+
+    def when(self, show=_minute) -> str:
+        if self.earliest is None:
+            return f"by {show(self.latest)}, the first reading"
+        return (f"at {show(self.latest)}" if self.earliest == self.latest else
+                f"between {show(self.earliest)} and {show(self.latest)}")
+
+    @property
+    def by(self) -> str:
+        return f"{'at' if self.earliest == self.latest else 'by'} {_minute(self.latest)}"
+
+
+def _onset(points: list[dict], index: int | None) -> Onset | None:
+    if index is None:
+        return None
+    latest = points[index]["ts"]
+    if index == 0:
+        return Onset(index, None, latest)
+    due = _time(points[index - 1]["ts"]) + STEP
+    return Onset(index, latest if due >= _time(latest) else _stamp(due), latest)
+
+
+def _first(points: list[dict], test) -> Onset | None:
+    """When a series first passes a test."""
+    return _onset(points, next((i for i, p in enumerate(points) if test(p["value"])), None))
+
+
+def _seen_before(points: list[dict], ts: str) -> bool:
+    """Whether a series has a reading for the minute right before this one."""
+    last = max((p["ts"] for p in points if p["ts"] < ts), default=None)
+    return last is not None and _time(ts) - _time(last) <= STEP
+
+
+def _runs(points: list[dict], chosen: list[int]) -> list[list[int]]:
+    """The chosen readings, split wherever another reading or a missing one comes between."""
+    runs: list[list[int]] = []
+    for i in chosen:
+        if runs and runs[-1][-1] == i - 1 and _time(points[i]["ts"]) - _time(points[i - 1]["ts"]) <= STEP:
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+    return runs
+
+
+def _sustained(points: list[dict], runs: list[list[int]], others: list[dict]) -> list[int]:
+    """The chosen readings from the first run that lasts long enough, until one of the
+    others. A missing minute does not end it, or losing a reading could hide what does."""
+    start = next((run[0] for run in runs if _time(points[run[-1]]["ts"]) - _time(points[run[0]]["ts"])
+                  >= timedelta(minutes=SUSTAINED - 1)), None)
+    if start is None:
+        return []
+    end = next((p["ts"] for p in others if p["ts"] > points[start]["ts"]), "~")
+    return [i for run in runs for i in run if i >= start and points[i]["ts"] < end]
+
+
+def _at_most(runs: list[list[int]]) -> str:
+    longest = max(map(len, runs))
+    return f"for at most {longest} recorded minute{'' if longest == 1 else 's'} in a row"
+
+
+def _every_minute(points: list[dict]) -> list[str]:
+    """When each reading was due, from the first to the last. Empty if they came at other times."""
+    if not points:
+        return []
+    first, last = _time(points[0]["ts"]), _time(points[-1]["ts"])
+    due = [_stamp(first + timedelta(minutes=n)) for n in range((last - first) // timedelta(minutes=1) + 1)]
+    return due if {p["ts"] for p in points} <= set(due) else []
+
+
+def _minute_before(ts: str) -> str:
+    return _stamp(_time(ts) - timedelta(minutes=1))
 
 
 class Cause:
@@ -108,13 +189,6 @@ class Cause:
         """Edits after which every check holds, with none to spare. Empty if
         editing what was captured cannot get there."""
         raise NotImplementedError
-
-    def _without_spares(self, changes: list[Change]) -> list[Change]:
-        for spare in changes:
-            fewer = [change for change in changes if change is not spare]
-            if all(check.ok for check in type(self)(apply_changes(self.cited, fewer)).checks()):
-                return self._without_spares(fewer)
-        return changes
 
 
 _CERTIFICATE = re.compile(r"TLS certificate for (?P<peer>\S+) (?:expired\b"
@@ -208,17 +282,13 @@ class DatabaseDown(Cause):
         super().__init__(cited)
         series = cited["metrics:pool"]["series"]
         self.pool, self.cpu, self.wait = (series.get(name, []) for name in ("pool_active", "db_cpu_pct", "pool_wait"))
-        reported = {p["ts"] for p in self.cpu}
+        reported = {p["ts"][:16] for p in self.cpu}  # by the minute
         started = min(reported, default="~")
         # The pool metric is the clock: minutes it covers and the database does not.
-        self.gap: list[int] = []
-        run: list[int] = []
-        for i, p in enumerate(self.pool):
-            run = [*run, i] if i and p["ts"] not in reported and p["ts"] > started else []
-            if len(run) >= SUSTAINED:
-                self.gap = run
-            elif self.gap:
-                break
+        self.reported = sum(p["ts"][:16] in reported for p in self.pool)
+        self.silent = _runs(self.pool, [i for i, p in enumerate(self.pool)
+                                        if i and p["ts"][:16] > started and p["ts"][:16] not in reported])
+        self.gap = _sustained(self.pool, self.silent, self.cpu)
 
     def _trouble_before(self, until: str) -> list[tuple[str, int, dict]]:
         return sorted([("pool_wait", i, p) for i, p in enumerate(self.wait) if p["value"] > 0 and p["ts"] < until]
@@ -226,21 +296,27 @@ class DatabaseDown(Cause):
                          if p["value"] >= POOL_SIZE and p["ts"] < until], key=lambda item: item[2]["ts"])
 
     def checks(self) -> list[Check]:
-        source, values, dropped = "metrics:pool", [p["value"] for p in self.cpu], False
+        source, values, dropped, calm = "metrics:pool", [p["value"] for p in self.cpu], False, bool(self.wait)
+        queue = "none" if self.wait else "no queue readings", ()
         if self.gap:
-            start, end = (_minute(self.pool[i]["ts"]) for i in (self.gap[0], self.gap[-1]))
-            last = max(i for i, p in enumerate(self.cpu) if p["ts"] < self.pool[self.gap[0]]["ts"])
-            readings = f"none from {start} to {end}", ((source, "db_cpu_pct", last),)
+            first, end = self.pool[self.gap[0]]["ts"], _minute(self.pool[self.gap[-1]]["ts"])
+            last = max(i for i, p in enumerate(self.cpu) if p["ts"] < first)
+            readings = f"none from {_minute(first)} to {end}", ((source, "db_cpu_pct", last),)
             before, during = self.pool[self.gap[0] - 1], [self.pool[i] for i in self.gap]
-            # It can stop part of the way through the first minute.
-            dropped = before["value"] > 0 and all(p["value"] == 0 for p in during[1:])
+            # It can stop part of the way through the first minute, with connections still open.
+            known, calm = during[0]["value"] > 0 or _seen_before(self.pool, first), _seen_before(self.wait, first)
+            dropped = known and before["value"] > 0 and all(p["value"] == 0 for p in during[1:])
             lowest = min(during, key=lambda p: p["value"])
-            connections = f"{number(before['value'])} at {_minute(before['ts'])}, then "
+            connections = (f"{number(before['value'])} at {_minute(before['ts'])}, "
+                           f"{'' if known else f'no reading until {_minute(first)}, '}then ")
+            queue = "none" if calm else f"no queue reading at {_minute(_minute_before(first))}", ()
         else:
             readings = "no database readings", ()
             if values:
                 low, high = min(values), max(values)
-                readings = (f"{len(values)} of {len(self.pool)} minutes reported, {number(low)}% to {number(high)}% CPU",
+                readings = (f"{self.reported} of {len(self.pool)} minutes reported, "
+                            f"{number(low)}% to {number(high)}% CPU"
+                            + (f", missing {_at_most(self.silent)}" if sum(map(len, self.silent)) >= SUSTAINED else ""),
                             tuple((source, "db_cpu_pct", values.index(end)) for end in dict.fromkeys((low, high))))
             lowest = min(self.pool, key=lambda p: p["value"], default=None)
             connections = "" if lowest else "no pool readings"
@@ -249,39 +325,39 @@ class DatabaseDown(Cause):
             connections += f"{number(lowest['value'])} at the lowest, at {_minute(lowest['ts'])}"
             spots = ((source, "pool_active", self.pool.index(lowest)),)
         trouble = self._trouble_before(self.pool[self.gap[0]]["ts"] if self.gap else "~")
-        queue = "none" if self.wait else "no queue readings", ()
         if trouble:
             series, index, point = trouble[0]
             queue = (f"{number(point['value'])} waiting at {_minute(point['ts'])}" if series == "pool_wait"
                      else f"the pool was full at {_minute(point['ts'])}", ((source, series, index),))
-        return [Check("Database readings", f"Missing for {SUSTAINED} minutes or more", readings[0], bool(self.gap),
-                      readings[1]),
+        return [Check("Database readings", f"Missing for {SUSTAINED} or more minutes in a row", readings[0],
+                      bool(self.gap), readings[1]),
                 Check("Connections", "Drop to 0 while those are missing", connections, dropped, spots),
-                Check("Before that", "No queue and no full pool", queue[0], bool(self.wait) and not trouble, queue[1])]
+                Check("Before that", "No queue and no full pool", queue[0], calm and not trouble, queue[1])]
 
     def finding(self) -> str:
         start, end = (_minute(self.pool[i]["ts"]) for i in (self.gap[0], self.gap[-1]))
-        back = self.gap[-1] < len(self.pool) - 1
+        back = self.cpu[-1]["ts"] > self.pool[self.gap[-1]]["ts"]
         return (f"Likely cause: payments-db went down. It reported nothing from {start} to {end}"
                 f"{'' if back else ', the end of this window'}, and the pool's "
                 f"{number(self.pool[self.gap[0] - 1]['value'])} connections dropped to 0 with no queue before that.")
 
     def changes(self) -> list[Change]:
-        gap, reported = list(self.gap), {p["ts"]: p["value"] for p in self.cpu}
-        if not self.wait or len(self.pool) <= SUSTAINED or not self.cpu:
+        minutes, source = _every_minute(self.pool), "metrics:pool"
+        if not self.wait or len(minutes) <= SUSTAINED or not self.cpu:
             return []
+        pool, reported, queue = ({p["ts"]: p["value"] for p in points} for points in (self.pool, self.cpu, self.wait))
 
         def missing(i: int) -> bool:
-            return 0 < i < len(self.pool) and self.pool[i]["ts"] not in reported
+            return 0 < i < len(minutes) and minutes[i] in pool and minutes[i] not in reported
 
+        # The run that lasted long enough, or the best place for one.
+        gap = [minutes.index(self.pool[i]["ts"]) for run in self.silent if run[0] in self.gap[:1] for i in run]
         if not gap:
             trouble = self._trouble_before("~")
-            start = next((i for i in (
-                _first(self.pool, lambda value: value == 0),
-                next((i for i, p in enumerate(self.pool) if trouble and p["ts"] == trouble[0][2]["ts"]), None),
-                next((i for i, p in enumerate(self.pool) if _minute(p["ts"]) >= SPLIT), None)) if i is not None),
-                len(self.pool))
-            start = max(1, min(start, len(self.pool) - SUSTAINED))
+            start = next((minutes.index(ts) for ts in (
+                next((ts for ts, value in pool.items() if value == 0), None), trouble[0][2]["ts"] if trouble else None,
+                next((ts for ts in minutes if _minute(ts) >= SPLIT), None)) if ts in minutes), len(minutes))
+            start = max(1, min(start, len(minutes) - SUSTAINED))
             gap = list(range(start, start + SUSTAINED))
             while missing(gap[0] - 1):  # readings already missing on either side join the gap
                 gap.insert(0, gap[0] - 1)
@@ -289,20 +365,33 @@ class DatabaseDown(Cause):
                     gap.pop()
             while missing(gap[-1] + 1):
                 gap.append(gap[-1] + 1)
-        source, before, first = "metrics:pool", self.pool[gap[0] - 1], self.pool[gap[0]]["ts"]
+        before, gap = minutes[gap[0] - 1], [minutes[i] for i in gap]
         changes = []
-        if min(reported) >= first:  # it has to report before it can stop
-            changes.append(Change(source, "db_cpu_pct", before["ts"], None, self.cpu[0]["value"]))
-        if before["value"] <= 0:
-            changes.append(Change(source, "pool_active", before["ts"], before["value"], 1))
-        changes += [Change(source, "db_cpu_pct", self.pool[i]["ts"], reported[self.pool[i]["ts"]], None)
-                    for i in gap if self.pool[i]["ts"] in reported]
-        changes += [Change(source, "pool_active", self.pool[i]["ts"], self.pool[i]["value"], 0)
-                    for i in gap[1:] if self.pool[i]["value"] != 0]
+        # Right before it stops, the database has to report, with connections open and no queue.
+        if before not in reported:
+            changes.append(Change(source, "db_cpu_pct", before, None, self.cpu[0]["value"]))
+        if pool.get(before, 0) <= 0:
+            changes.append(Change(source, "pool_active", before, pool.get(before), 1))
+        if before not in queue:
+            changes.append(Change(source, "pool_wait", before, None, 0))
+        changes += [Change(source, "db_cpu_pct", ts, reported[ts], None) for ts in gap if ts in reported]
+        changes += [Change(source, "pool_active", ts, pool.get(ts), 0) for ts in gap
+                    if ts not in pool or ts != gap[0] and pool[ts] != 0]
         changes += [Change(source, series, point["ts"], point["value"], 0 if series == "pool_wait" else POOL_SIZE - 1)
-                    for series, _, point in self._trouble_before(first)]
+                    for series, _, point in self._trouble_before(gap[0])]
+        # If connections return after a lost minute, the database has to be back by then.
+        edited = DatabaseDown(apply_changes(self.cited, changes))
+        if back := next((edited.pool[i]["ts"] for i in edited.gap[1:] if edited.pool[i]["value"] != 0), None):
+            changes.append(Change(source, "db_cpu_pct", back, None, self.cpu[0]["value"]))
         # Next to readings that were already missing, a shorter gap can be enough.
         return self._without_spares(changes)
+
+    def _without_spares(self, changes: list[Change]) -> list[Change]:
+        for spare in changes:
+            fewer = [change for change in changes if change is not spare]
+            if all(check.ok for check in DatabaseDown(apply_changes(self.cited, fewer)).checks()):
+                return self._without_spares(fewer)
+        return changes
 
 
 class TrafficSurge(Cause):
@@ -319,16 +408,17 @@ class TrafficSurge(Cause):
         self.retries = cited["metrics:clients"]["series"].get("retry_attempts_per_min", [])
         self.normal, self.normal_retries = _average(self.requests), _average(self.retries)
         self.later = [i for i, p in enumerate(self.requests) if _minute(p["ts"]) >= SPLIT]
-        self.surge: list[int] = []
-        run: list[int] = []
-        for i in self.later:
-            run = [*run, i] if self.normal and self.requests[i]["value"] >= SURGE * self.normal else []
-            if len(run) >= SUSTAINED:
-                self.surge = run
-            elif self.surge:
-                break
-        self.breach = min(((p["ts"], metric, limit) for metric, limit in LIMITS["metrics:http"].items()
-                           for p in http.get(metric, []) if p["value"] > limit), default=None)
+        busy = [i for i in self.later if self.normal and self.requests[i]["value"] >= SURGE * self.normal]
+        self.busy = _runs(self.requests, busy)
+        self.surge = _sustained(self.requests, self.busy, [p for i, p in enumerate(self.requests) if i not in busy])
+        self.start = _onset(self.requests, self.surge[0] if self.surge else None)
+        self.breaches = [(onset, metric, limit) for metric, limit in LIMITS["metrics:http"].items()
+                         if (onset := _first(http.get(metric, []), lambda value: value > limit))]
+        # The one that can have come first.
+        self.breach = min(self.breaches, key=lambda breach: (breach[0].earliest or "", breach[1]), default=None)
+
+    def _comes_first(self, start: str, breach: Onset) -> bool:
+        return breach.earliest is not None and start <= breach.earliest
 
     def _busiest(self) -> int:
         return max(self.later, key=lambda i: self.requests[i]["value"])
@@ -349,51 +439,59 @@ class TrafficSurge(Cause):
         source, extra = "metrics:http", self._extra()
         if self.normal and self.later:
             top = self.requests[self._busiest()]["value"]
-            volume = (f"{number(top)} a minute at most, {top / self.normal:.2f} times the normal {number(self.normal)}",
+            volume = (f"{number(top)} a minute at most, {top / self.normal:.2f} times the normal {number(self.normal)}"
+                      + (f", {_at_most(self.busy)}" if self.busy and not self.surge else ""),
                       ((source, "requests_per_min", self._busiest()),))
         else:
             volume = f"no reading {'from' if self.normal else 'before'} {SPLIT}", ()
-        limit = (f"{self.breach[1]} passes {self.breach[2]} at {_minute(self.breach[0])}" if self.breach
+        limit = (f"{self.breach[1]} passes {self.breach[2]} {self.breach[0].when()}" if self.breach
                  else "latency and errors stay within their limits")
-        started = self.requests[self.surge[0]]["ts"] if self.surge else None
         return [
-            Check("Request volume", f"{SURGE} times normal for {SUSTAINED} minutes or more", volume[0],
+            Check("Request volume", f"{SURGE} times normal for {SUSTAINED} or more minutes in a row", volume[0],
                   bool(self.surge), volume[1]),
             Check("Order", "Rises by the time latency or errors pass their limits",
-                  f"{f'rises at {_minute(started)}' if started else 'no such rise'}, and {limit}",
-                  bool(started and self.breach and started <= self.breach[0]),
-                  ((source, "requests_per_min", self.surge[0]),) if started else ()),
+                  f"{f'rises {self.start.when()}' if self.start else 'no such rise'}, and {limit}",
+                  bool(self.start and self.breach and self._comes_first(self.start.latest, self.breach[0])),
+                  ((source, "requests_per_min", self.surge[0]),) if self.start else ()),
             Check("Retries", "Explain less than half of the extra requests",
                   f"{round(extra[1]):,} extra retries for {round(extra[0]):,} extra requests a minute" if extra
                   else "not enough readings to compare", bool(extra and extra[0] > 0 and extra[1] < extra[0] / 2))]
 
     def finding(self) -> str:
         requests, retries = self._extra()
-        return (f"Likely cause: a surge in requests. They passed {SURGE} times normal at "
-                f"{_minute(self.requests[self.surge[0]]['ts'])}, {self.breach[1]} passed its limit of "
-                f"{self.breach[2]} at {_minute(self.breach[0])}, and requests peaked at "
+        return (f"Likely cause: a surge in requests. They passed {SURGE} times normal {self.start.by}, "
+                f"{self.breach[1]} passed its limit of {self.breach[2]} {self.breach[0].by}, and requests peaked at "
                 f"{number(self.requests[self._busiest()]['value'])} a minute against a normal {number(self.normal)}. "
                 f"Retries explain {round(max(retries, 0)):,} of the {round(requests):,} extra a minute.")
 
     def changes(self) -> list[Change]:
         if not self.normal or self.normal_retries is None:
             return []
-        needed, changes = math.ceil(SURGE * self.normal), []
-        at = self.breach[0] if self.breach else "~"
-        starts = [i for i in self.later[:1 - SUSTAINED] if self.requests[i]["ts"] <= at]
-        if not self.surge or self.requests[self.surge[0]]["ts"] > at:
+        busy, changes, start = SURGE * self.normal, [], self.start and self.start.latest
+        if not self.start or self.breach and not self._comes_first(self.start.latest, self.breach[0]):
+            minutes = [ts for ts in _every_minute(self.requests) if _minute(ts) >= SPLIT]
+            volume = {p["ts"]: p["value"] for p in self.requests}
+            symptom = min((onset.latest for onset, _, _ in self.breaches), default="~")
+            starts = [i for i, ts in enumerate(minutes[:1 - SUSTAINED]) if ts <= symptom]
             if not starts:
                 return []
+
+            def edits(i: int) -> list[Change]:
+                return [*(Change("metrics:http", "requests_per_min", ts, volume.get(ts), math.ceil(busy))
+                          for ts in minutes[i:i + SUSTAINED] if volume.get(ts, 0) < busy),
+                        # Where readings are missing, one still within the limit settles when it was passed.
+                        *(Change("metrics:http", metric, _minute_before(onset.latest), None, limit)
+                          for onset, metric, limit in self.breaches if not self._comes_first(minutes[i], onset))]
+
             # The start that needs the fewest edits, and of those the closest to the first symptom.
-            start = min(starts, key=lambda i: (sum(self.requests[j]["value"] < needed for j in range(i, i + SUSTAINED)),
-                                               -i if self.breach else i))
-            changes += [Change("metrics:http", "requests_per_min", p["ts"], p["value"], needed)
-                        for p in self.requests[start:start + SUSTAINED] if p["value"] < needed]
+            best = min(starts, key=lambda i: (len(edits(i)), -i if self.breach else i))
+            changes, start = edits(best), minutes[best]
         if not self.breach:
-            first = changes[0].at if changes else self.requests[self.surge[0]]["ts"]
-            p99 = {p["ts"]: p["value"] for p in self.cited["metrics:http"]["series"].get("p99_ms", [])}
-            changes.append(Change("metrics:http", "p99_ms", first, p99.get(first),
-                                  LIMITS["metrics:http"]["p99_ms"] + 1))
+            p99, limit = self.cited["metrics:http"]["series"].get("p99_ms", []), LIMITS["metrics:http"]["p99_ms"]
+            if not _seen_before(p99, start):
+                changes.append(Change("metrics:http", "p99_ms", _minute_before(start), None, limit))
+            now = next((p["value"] for p in p99 if p["ts"] == start), None)
+            changes.append(Change("metrics:http", "p99_ms", start, now, limit + 1))
         edited = TrafficSurge(apply_changes(self.cited, changes))
         retries = {p["ts"]: p["value"] for p in self.retries}
         minutes = [edited.requests[i]["ts"] for i in edited.surge]
@@ -420,7 +518,7 @@ class RetryStorm(Cause):
         self.pool = cited["metrics:pool"]["series"].get("pool_active", [])
         self.storm = _first(self.retries, lambda value: value > STORM)
         self.full = _first(self.pool, lambda value: value >= POOL_SIZE)
-        started = "~" if self.storm is None else self.retries[self.storm]["ts"]
+        started = self.storm.latest if self.storm else "~"
         # The setting in force when retries took off, and the deploy that brought it.
         self.policy = self._latest([
             (i, line) for i, line in enumerate(cited["logs:checkout-api"])
@@ -443,27 +541,27 @@ class RetryStorm(Cause):
         return "backoff_ms=0" in line["msg"].split()
 
     def checks(self) -> list[Check]:
-        def crossing(cid: str, series: str, points: list[dict], index: int | None):
+        def crossing(cid: str, series: str, points: list[dict], onset: Onset | None):
             """When a limit was passed. If it was not, what to say instead."""
             if not points:
                 return None, "no readings", ()
-            shown = index if index is not None else max(range(len(points)), key=lambda i: points[i]["value"])
+            shown = onset.index if onset else max(range(len(points)), key=lambda i: points[i]["value"])
             point, spots = points[shown], ((cid, series, shown),)
-            if index is None:
+            if not onset:
                 return None, f"{number(point['value'])} at most, at {_minute(point['ts'])}", spots
-            if index == 0:
+            if onset.earliest is None:
                 return None, f"already there at the first reading, {_minute(point['ts'])}", spots
-            return point["ts"], "", spots
+            return onset, "", spots
 
         deploy = policy = None, "none on record", ()
         if self.deploy:
             index, event = self.deploy
-            deploy = event["ts"], "", (("events:deploys", None, index),)
+            deploy = Onset(index, event["ts"], event["ts"]), "", (("events:deploys", None, index),)
         if self.policy:
             index, line = self.policy
             backoff = next((token for token in line["msg"].split() if token.startswith("backoff_ms=")), "no backoff_ms")
-            policy = (line["ts"] if self._has_no_backoff(line) else None, f"{_clock(line['ts'])} {backoff}",
-                      (("logs:checkout-api", None, index),))
+            policy = (Onset(index, line["ts"], line["ts"]) if self._has_no_backoff(line) else None,
+                      f"{_clock(line['ts'])} {backoff}", (("logs:checkout-api", None, index),))
         links = (
             ("1. Deploy", "A checkout-api deploy", deploy),
             ("2. Config", "Then backoff_ms=0 in its log", policy),
@@ -472,41 +570,42 @@ class RetryStorm(Cause):
             ("4. Pool", f"Then the pool reaches {POOL_SIZE} of {POOL_SIZE}",
              crossing("metrics:pool", "pool_active", self.pool, self.full)))
         checks, previous = [], ""
-        for label, needed, (ts, missing, spots) in links:
-            ok = ts is not None and (ts > previous if label == "4. Pool" else ts >= previous)
-            observed = missing if ts is None else f"at {_clock(ts)}{'' if ok else ', out of order'}"
+        for label, needed, (onset, observed, spots) in links:
+            follows = operator.gt if label == "4. Pool" else operator.ge
+            # Even at the earliest it can have come, it has to follow the link before.
+            ok = bool(onset) and follows(onset.earliest, previous)
+            if onset:
+                order = ("" if ok else ", so the order is not known" if follows(onset.latest, previous) else
+                         ", out of order")
+                observed, previous = onset.when(_clock) + order, onset.latest
             if label == "1. Deploy" and self.deploy:
                 observed = f"{self.deploy[1]['msg'].split()[2]} {observed}"
             checks.append(Check(label, needed, observed, ok, spots))
-            previous = ts or previous
         return checks
 
     def finding(self) -> str:
         return (f"Likely cause: checkout-api {self.deploy[1]['msg'].split()[2]} shipped at "
-                f"{_clock(self.deploy[1]['ts'])} with backoff_ms=0. Retries passed {STORM:,} a minute at "
-                f"{_minute(self.retries[self.storm]['ts'])}, and the payments-api pool was full at "
-                f"{_minute(self.pool[self.full]['ts'])}.")
+                f"{_clock(self.deploy[1]['ts'])} with backoff_ms=0. Retries passed {STORM:,} a minute "
+                f"{self.storm.by}, and the payments-api pool was full {self.full.by}.")
 
     def changes(self) -> list[Change]:
         if len(self.retries) < 2 or len(self.pool) < 2:
             return []
-        clients, pool, changes = "metrics:clients", "metrics:pool", []
+        clients, pool, changes, storm = "metrics:clients", "metrics:pool", [], self.storm
 
-        if self.storm is None:
+        if not storm:
             # Late enough for the setting to be in force, early enough to come before a full pool.
-            full_at = self.pool[self.full]["ts"] if self.full else self.pool[-1]["ts"]
+            filled = self.full is not None and self.full.index > 0
+            full_at = self.full.latest if filled else self.pool[-1]["ts"]
             earliest = max(self.policy[1]["ts"] if self.policy else "", self.retries[1]["ts"])
-            options = [p for p in self.retries if earliest <= p["ts"] < full_at]
+            options = [i for i, p in enumerate(self.retries) if earliest <= p["ts"] < full_at]
             if not options:
                 return []
-            point = options[-1] if self.full else next((p for p in options if _minute(p["ts"]) >= SPLIT), options[0])
-            storm_at = point["ts"]
-            changes.append(Change(clients, "retry_attempts_per_min", storm_at, point["value"], STORM + 1))
-        else:
-            storm_at = self.retries[self.storm]["ts"]
-            if self.storm == 0:
-                before = _stamp(_time(storm_at) - timedelta(minutes=1))
-                changes.append(Change(clients, "retry_attempts_per_min", before, None, STORM))
+            storm = _onset(self.retries, options[-1] if filled else next(
+                (i for i in options if _minute(self.retries[i]["ts"]) >= SPLIT), options[0]))
+            changes.append(Change(clients, "retry_attempts_per_min", storm.latest,
+                                  self.retries[storm.index]["value"], STORM + 1))
+        storm_at = storm.latest
 
         if self.policy and self.policy[1]["ts"] <= storm_at:
             line = self.policy[1]
@@ -516,25 +615,27 @@ class RetryStorm(Cause):
                 changes.append(Change("logs:checkout-api", None, policy_at, line,
                                       {**line, "msg": " ".join([*kept, "backoff_ms=0"])}))
         else:
-            policy_at = _stamp(_time(storm_at) - timedelta(minutes=1))
+            policy_at = _minute_before(storm_at)
             changes.append(Change("logs:checkout-api", None, policy_at, None, {
                 "ts": policy_at, "service": "checkout-api", "level": "WARN",
                 "msg": "retry_policy max_retries=5 backoff_ms=0"}))
         if not any(event["ts"] <= policy_at for _, event in self.deploys):
             changes.append(Change("events:deploys", None, policy_at, None, {
                 "ts": policy_at, "service": "checkout-api", "kind": "deploy", "msg": "deploy checkout-api v2.14.0"}))
+        # Where readings are missing, one more settles that the storm and the full pool came after.
+        if storm.earliest is None or storm.earliest < policy_at:
+            changes.insert(0, Change(clients, "retry_attempts_per_min", _minute_before(storm_at), None, STORM))
 
         changes += [Change(pool, "pool_active", p["ts"], p["value"], POOL_SIZE - 1)
                     for p in self.pool if p["value"] >= POOL_SIZE and p["ts"] <= storm_at]
-        after = [p for p in self.pool if p["ts"] > storm_at]
+        after = [i for i, p in enumerate(self.pool) if p["ts"] > storm_at]
         if not after:
             return []
-        never_full = not any(p["value"] >= POOL_SIZE for p in after)
-        if never_full:
-            changes.append(Change(pool, "pool_active", after[0]["ts"], after[0]["value"], POOL_SIZE))
-        if after[0] is self.pool[0] and (never_full or after[0]["value"] >= POOL_SIZE):  # nothing to fill up from
-            before = _stamp(_time(after[0]["ts"]) - timedelta(minutes=1))
-            changes.append(Change(pool, "pool_active", before, None, POOL_SIZE - 1))
+        full = _onset(self.pool, next((i for i in after if self.pool[i]["value"] >= POOL_SIZE), after[0]))
+        if self.pool[full.index]["value"] < POOL_SIZE:
+            changes.append(Change(pool, "pool_active", full.latest, self.pool[full.index]["value"], POOL_SIZE))
+        if full.earliest is None or full.earliest <= storm_at:
+            changes.append(Change(pool, "pool_active", _minute_before(full.latest), None, POOL_SIZE - 1))
         return sorted(changes, key=lambda change: change.at)
 
 

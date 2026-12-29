@@ -61,9 +61,13 @@ A cause ships only if it cites exactly these sources and every check holds:
 | Cause | Must cite | Checks |
 |---|---|---|
 | TLS certificate expiry | `logs:payments-api` | The certificate had expired by the first error, and that error is a failed handshake with it |
-| Database crash | `metrics:pool` | Database readings are missing for 3 minutes or more, connections drop to 0 with them, and there was no queue or full pool before |
-| Traffic surge | `metrics:clients`, `metrics:http` | Requests stay at 1.5 times normal for 3 minutes or more, rise by the time latency or errors pass their limits, and retries explain less than half of the rise |
+| Database crash | `metrics:pool` | Database readings are missing for 3 or more minutes in a row, connections drop to 0 with them, and there was no queue or full pool before |
+| Traffic surge | `metrics:clients`, `metrics:http` | Requests stay at 1.5 times normal for 3 or more minutes in a row, rise by the time latency or errors pass their limits, and retries explain less than half of the rise |
 | Retry storm | `events:deploys`, `logs:checkout-api`, `metrics:clients`, `metrics:pool` | A deploy, then no backoff in the client's config, then over 1,000 retries a minute, then a full pool, in that order |
+
+A minute without a reading is unknown. It never counts toward the 3 minutes, and if
+it could change the order of events, the cause is rejected and the note asks for that
+reading.
 
 The verifier, the evidence view and the counterfactual notes read the same checks,
 so they can't disagree. A cause with no rule is rejected.
