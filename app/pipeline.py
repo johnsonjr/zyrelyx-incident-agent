@@ -12,6 +12,7 @@ from concurrent.futures import Future, TimeoutError
 from threading import BoundedSemaphore, Thread
 
 from . import agents
+from .counterfactual import counterfactual
 from .llm import LLMError, StubLLM, Usage, get_client
 from .routing import KNOWN_SERVICES, SCOPES, Router, no_telemetry, start_area
 from .telemetry import SCENARIO_ID, TelemetryService, ToolError
@@ -134,6 +135,8 @@ def run_incident(alert: dict | None = None, *, client=None,
                 stages.append({"name": skipped, "status": "skipped", "duration_ms": 0.0})
             tick = time.perf_counter()
             _, rejected = agents.verify_all(extra_claims or [], {})
+            for r in rejected:
+                r["counterfactual"] = counterfactual(r, {}, routing, window)
             record("verify", tick, accepted=0, rejected=len(rejected))
             record("report", time.perf_counter(), shipped=0)
             note = "insufficient evidence for the named service"
@@ -220,9 +223,10 @@ def run_incident(alert: dict | None = None, *, client=None,
             span.set_attribute("verify.claims_total", len(claims))
             span.set_attribute("verify.claims_rejected", len(rejected))
             for r in rejected:
+                r["counterfactual"] = counterfactual(r, tool_outputs, routing, window)
                 span.add_event("claim.rejected", {
                     "claim_id": r["claim_id"], "reason_code": r["reason_code"],
-                    "reason": r["reason"]})
+                    "reason": r["reason"], "counterfactual": r["counterfactual"]["condition"]})
 
         record("verify", tick, accepted=len(shipped), rejected=len(rejected))
 

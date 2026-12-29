@@ -14,6 +14,7 @@ from typing import NamedTuple
 
 from .llm import LLMClient, LLMError, Usage
 from .routing import AREAS
+from .telemetry import TelemetryService
 
 TRIAGE_SYSTEM = (
     "TRIAGE agent for an incident-response system. Reply with JSON only: "
@@ -124,6 +125,7 @@ REJECTION_CODES = frozenset({
 })
 _MAX_TEXT, _MAX_CITATIONS, _MAX_CITATION_LENGTH = 1000, 8, 80
 _MAX_FACTS = 8
+START_TOLERANCE, PEAK_TOLERANCE = 0.25, 0.13
 
 
 class Rejection(NamedTuple):
@@ -150,6 +152,9 @@ def _citation_problem(citations, tool_outputs: dict, skipped: dict) -> Rejection
         if cid in skipped:
             return Rejection("unknown_evidence", f"cited output {cid!r} was not collected in this "
                                                  f"run, so nothing backs the claim: {skipped[cid]}")
+        if cid not in tool_outputs and cid in TelemetryService.OUTPUT_IDS:
+            return Rejection("unknown_evidence", f"cited output {cid!r} is a real source, but "
+                                                 "it was not captured in this run")
         if cid not in tool_outputs:
             return Rejection("unknown_evidence", f"fabricated citation {cid!r}: "
                                                  "no such tool output was captured in this run")
@@ -197,8 +202,8 @@ def _metric_values(points: list[dict]) -> tuple[float, float] | None:
 
 def metric_agreement(facts: dict, baseline: float, peak: float) -> tuple[bool, bool, bool]:
     """Whether the claimed start, end and direction agree with the telemetry."""
-    return (math.isclose(baseline, facts["from"], rel_tol=0.25),
-            math.isclose(peak, facts["to"], rel_tol=0.13),
+    return (math.isclose(baseline, facts["from"], rel_tol=START_TOLERANCE),
+            math.isclose(peak, facts["to"], rel_tol=PEAK_TOLERANCE),
             (peak > baseline) == (facts["to"] > facts["from"])
             and (peak < baseline) == (facts["to"] < facts["from"]))
 
