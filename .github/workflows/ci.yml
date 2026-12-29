@@ -48,6 +48,8 @@ jobs:
         run: python -m eval.breaker --out /tmp/ci-eval/breaker
       - name: Verifier against an independent answer key
         run: python -m eval.oracle --out /tmp/ci-eval/oracle
+      - name: Published live results, judged again offline
+        run: python -m eval.live_run --check
       - name: Stub latency benchmark
         run: python -m eval.bench_latency --out /tmp/ci-eval/latency
 

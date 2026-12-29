@@ -344,7 +344,6 @@ def test_malformed_claims_do_not_fail_the_check(evaluate, openrouter, tmp_path, 
     assert "Not checked: 3 malformed claims" in capsys.readouterr().out
 
 
-@pytest.mark.skipif(not (live_run.OUT / "comparison.json").exists(), reason="no live results have been committed")
 def test_the_published_live_results_hold():
     assert live_run.check(live_run.OUT) == []
 
