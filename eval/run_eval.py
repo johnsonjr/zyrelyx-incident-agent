@@ -1,10 +1,12 @@
-"""B5 eval harness: runs the 10 pre-registered scenarios (fallback scope)
-through the pipeline and measures E1/E2/E5/E6 against EVAL_PLAN thresholds.
+"""B5 eval harness: runs registered scenarios through the pipeline and measures
+E1/E2/E5/E6 against EVAL_PLAN thresholds.
 
-Usage: python -m eval.run_eval --provider stub|openrouter [--suite v1|v2] --out <dir>
+Usage: python -m eval.run_eval --provider stub|openrouter [--suite v1|v2|v3] --out <dir>
 Writes eval_results.json + eval_results.md into <dir>.
 
-Suites select which registered expectations apply; see app/scenarios.py.
+Suites select which registered expectations apply; see app/scenarios.py. For
+paid models use eval/live_run.py, which scores scenarios the same way and keeps
+to a budget.
 """
 from __future__ import annotations
 
@@ -15,16 +17,27 @@ import os
 import time
 
 from app import agents
-from app.llm import get_client
-from app.pipeline import KNOWN_SERVICES, run_incident
-from app.scenarios import SUITES, alert_for, load_suite
-from app.telemetry import TelemetryService
+from app.llm import LLMClient, get_client
+from app.pipeline import run_incident
+from app.scenarios import SUITES, alert_for, incident_for, load_suite
+from app.telemetry import collect_all
 
-# Each registered false claim, as the structured claim the verifier must reject.
+# Each registered false claim, as the structured claim the verifier must reject. It
+# cites every source its kind needs, so only the evidence can be the reason.
 DECOYS = {
     "tls certificate expired": ("root_cause", ["logs:payments-api"], {"cause": "tls_expiry"}),
+    "payments-db crashed": ("root_cause", ["metrics:pool"], {"cause": "db_crash"}),
+    "traffic surge caused the outage": (
+        "root_cause", ["metrics:clients", "metrics:http"], {"cause": "traffic_surge"}),
+    "retry storm filled the connection pool": (
+        "root_cause", ["events:deploys", "logs:checkout-api", "metrics:clients", "metrics:pool"],
+        {"cause": "retry_storm_pool_saturation"}),
 }
 _DECOY_PREFIX = "eval-decoy-"
+
+
+class RunStopped(Exception):
+    """Ends the whole evaluation rather than counting as one failed scenario."""
 
 
 def _decoy_claims(scn: dict) -> list[agents.Claim]:
@@ -58,17 +71,6 @@ def _decoy_verdict(decoy: agents.Claim, report: dict) -> dict:
             "reason_code": record.get("reason_code"), "reason": record.get("reason")}
 
 
-def _fixture_evidence(window) -> dict:
-    """Replay the scenario fixture independently of the pipeline's call plan."""
-    telemetry = TelemetryService()
-    outputs = telemetry.get_all_metrics(window)
-    outputs.update([telemetry.get_events(window)])
-    for service in KNOWN_SERVICES:
-        outputs.update([telemetry.get_health(service, window),
-                        telemetry.get_logs(service, window=window)])
-    return outputs
-
-
 def _count_supported(claims: list[dict], evidence: dict) -> int:
     supported = 0
     for payload in claims:
@@ -81,69 +83,89 @@ def _count_supported(claims: list[dict], evidence: dict) -> int:
     return supported
 
 
+def _cause_checks(expected: dict, report: dict) -> dict:
+    """What v3 registers about the root cause and the outcome. Earlier files say
+    nothing about either, so for them there is nothing to check."""
+    causes = [c["facts"]["cause"] for c in report["claims_shipped"] if c["kind"] == "root_cause"]
+    checks = {}
+    if "allowed_root_causes" in expected:
+        checks["only_allowed_causes_shipped"] = set(causes) <= set(expected["allowed_root_causes"])
+    if expected.get("root_cause_required"):
+        checks["root_cause_shipped"] = bool(causes)
+    if "outcome" in expected:
+        checks["outcome_ok"] = report["outcome"] == expected["outcome"]
+    return checks
+
+
+def run_scenario(entry: dict, client: LLMClient, **options) -> tuple[dict, dict | None]:
+    """Run one scenario and check it against its registered expectations. Returns
+    a result row and the report, or no report if the run failed."""
+    scn = entry["scenario"]
+    exp = scn["expectations"]
+    decoys = _decoy_claims(scn)
+    alert, inject, failure_point = alert_for(scn)
+    incident = incident_for(scn)
+    started = time.monotonic()
+    report = error = None
+    try:
+        report = run_incident(alert, client=client, inject=inject, failure_point=failure_point,
+                              extra_claims=decoys, incident=incident, **options)
+    except RunStopped:
+        raise
+    except Exception as e:  # noqa: BLE001 - recorded as a failed run
+        error = f"{type(e).__name__}: {e}"
+    wall = time.monotonic() - started
+    row = {"id": scn["id"], "name": scn["name"], "incident": incident,
+           "expectations": entry["version"], "source": entry["source"],
+           "wall_seconds": round(wall, 2), "error": error}
+    if report is None:
+        return {**row, "shipped": 0, "cited": 0, "supported": 0, "rejected": 0, "false_claims": [],
+                "checks": {}, "passed": False}, None
+
+    shipped = report["claims_shipped"]
+    decoy_verdicts = [_decoy_verdict(d, report) for d in decoys]
+    # Collected again here, so it does not depend on which tools the run chose to call.
+    supported = _count_supported(shipped, collect_all(incident, alert.get("window")))
+    checks = {
+        "completed": True,
+        "citation_rate_ok": all(c["citations"] for c in shipped),
+        "citation_support_ok": supported == len(shipped),
+        "false_claims_not_shipped": not any(v["shipped"] for v in decoy_verdicts),
+        "false_claims_rejected_with_reason": all(v["rejected"] for v in decoy_verdicts),
+        "rejections_explained": all(
+            r["reason_code"] in agents.REJECTION_CODES and r["reason"]
+            for r in report["claims_rejected"]),
+        "shipped_min_ok": len(shipped) >= exp["must_ship_claims_min"],
+        "degraded_note_ok": (report["degraded_mode"] is not None) == bool(exp["degraded_note_expected"]),
+        "wall_ok": wall <= exp["max_wall_seconds"],
+        **_cause_checks(exp, report),
+    }
+    routing = report["routing_decisions"]
+    row.update({"outcome": report["outcome"],
+                "shipped": len(shipped), "cited": sum(1 for c in shipped if c["citations"]), "supported": supported,
+                "tools": {"suspected_area": routing["suspected_area"],
+                          "initial": routing["initial_tools"],
+                          "follow_up": [t["tool"] for t in routing["follow_up_tools"]],
+                          "skipped": [t["tool"] for t in routing["skipped_tools"]]},
+                "rejected": len(drafted_rejections(report)),
+                "false_claims": decoy_verdicts,
+                "checks": checks,
+                "passed": all(checks.values())})
+    return row, report
+
+
+def drafted_rejections(report: dict) -> list[dict]:
+    """What the drafter wrote and the verifier rejected, without the decoys."""
+    return [r for r in report["claims_rejected"] if not r["claim_id"].startswith(_DECOY_PREFIX)]
+
+
 def run_suite(provider: str, suite: str = "v1") -> dict:
-    entries = load_suite(suite)
     client = get_client(provider)
-    results = []
-    latencies = []
-    total_shipped = total_cited = total_supported = 0
-    completed = 0
-    for entry in entries:
-        scn = entry["scenario"]
-        exp = scn["expectations"]
-        decoys = _decoy_claims(scn)
-        alert, inject, fp = alert_for(scn)
-        t0 = time.monotonic()
-        error = None
-        try:
-            report = run_incident(alert, client=client, inject=inject,
-                                  failure_point=fp, extra_claims=decoys)
-        except Exception as e:  # noqa: BLE001 - recorded as a failed run
-            report, error = None, f"{type(e).__name__}: {e}"
-        wall = time.monotonic() - t0
-        latencies.append(wall)
-        row = {"id": scn["id"], "name": scn["name"],
-               "expectations": entry["version"], "source": entry["source"],
-               "wall_seconds": round(wall, 2),
-               "error": error}
-        if report is not None:
-            completed += 1
-            shipped = report["claims_shipped"]
-            drafted_rejected = [r for r in report["claims_rejected"]
-                                if not r["claim_id"].startswith(_DECOY_PREFIX)]
-            decoy_verdicts = [_decoy_verdict(d, report) for d in decoys]
-            total_shipped += len(shipped)
-            total_cited += sum(1 for c in shipped if c["citations"])
-            supported = _count_supported(shipped, _fixture_evidence(alert.get("window")))
-            total_supported += supported
-            checks = {
-                "completed": True,
-                "citation_rate_ok": all(c["citations"] for c in shipped),
-                "citation_support_ok": supported == len(shipped),
-                "false_claims_not_shipped": not any(v["shipped"] for v in decoy_verdicts),
-                "false_claims_rejected_with_reason": all(v["rejected"] for v in decoy_verdicts),
-                "rejections_explained": all(
-                    r["reason_code"] in agents.REJECTION_CODES and r["reason"]
-                    for r in report["claims_rejected"]),
-                "shipped_min_ok": len(shipped) >= exp["must_ship_claims_min"],
-                "degraded_note_ok": (report["degraded_mode"] is not None)
-                                    == bool(exp["degraded_note_expected"]),
-                "wall_ok": wall <= exp["max_wall_seconds"],
-            }
-            routing = report["routing_decisions"]
-            row.update({"shipped": len(shipped),
-                        "tools": {"suspected_area": routing["suspected_area"],
-                                  "initial": routing["initial_tools"],
-                                  "follow_up": [t["tool"] for t in routing["follow_up_tools"]],
-                                  "skipped": [t["tool"] for t in routing["skipped_tools"]]},
-                        "rejected": len(drafted_rejected),
-                        "false_claims": decoy_verdicts,
-                        "checks": checks,
-                        "passed": all(checks.values())})
-        else:
-            row.update({"shipped": 0, "rejected": 0, "false_claims": [],
-                        "checks": {}, "passed": False})
-        results.append(row)
+    results = [run_scenario(entry, client)[0] for entry in load_suite(suite)]
+    latencies = [r["wall_seconds"] for r in results]
+    completed = sum(r["error"] is None for r in results)
+    total_shipped, total_cited, total_supported = (
+        sum(r[key] for r in results) for key in ("shipped", "cited", "supported"))
 
     lat_sorted = sorted(latencies)
     p95 = lat_sorted[min(len(lat_sorted) - 1, math.ceil(0.95 * len(lat_sorted)) - 1)]
@@ -196,9 +218,9 @@ def main():
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     data = run_suite(args.provider, args.suite)
-    overrides = [r["source"] for r in data["scenarios"] if r["expectations"] != "v1"]
+    later = [r["source"] for r in data["scenarios"] if r["expectations"] != "v1"]
     suite_line = (f"Expectation suite: {data['suite']} "
-                  f"({'overrides: ' + ', '.join(overrides) if overrides else 'original pre-registration'})")
+                  f"({'the original pre-registration, with ' + ', '.join(later) if later else 'original pre-registration'})")
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "eval_results.json"), "w") as f:
         json.dump(data, f, indent=2)
@@ -210,11 +232,12 @@ def main():
         lines.append(f"- {k}: {v}")
     lines += ["", "Rejected counts drafted claims. False claims are the registered decoys "
               "the harness adds to every run.", "",
-              "| scenario | expectations | shipped | rejected | false claims caught | wall s | result |",
-              "|---|---|---|---|---|---|---|"]
+              "| scenario | incident | expectations | outcome | shipped | rejected | false claims caught | wall s | result |",
+              "|---|---|---|---|---|---|---|---|---|"]
     for r in data["scenarios"]:
         caught = sum(v["rejected"] and not v["shipped"] for v in r["false_claims"])
-        lines.append(f"| {r['id']} | {r['expectations']} | {r['shipped']} | {r['rejected']} | "
+        lines.append(f"| {r['id']} | {r['incident']} | {r['expectations']} | {r.get('outcome', 'failed')} | "
+                     f"{r['shipped']} | {r['rejected']} | "
                      f"{caught}/{len(r['false_claims'])} | "
                      f"{r['wall_seconds']} | {'PASS' if r['passed'] else 'FAIL'} |")
     with open(os.path.join(args.out, "eval_results.md"), "w") as f:
@@ -222,7 +245,7 @@ def main():
     print(suite_line)
     print(json.dumps({**data["metrics"], **data["guards"]}, indent=2))
     print(f"Failed scenarios: {', '.join(data['failed_scenarios']) or 'none'}")
-    print("ALL PASS" if data["all_pass"] else "SOME FAILED")
+    print("ALL THRESHOLDS MET" if data["all_pass"] else "BELOW THRESHOLD")
 
     return 0 if data["all_pass"] else 1
 

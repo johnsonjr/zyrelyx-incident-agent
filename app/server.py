@@ -1,4 +1,4 @@
-"""HTTP surface: judge workspace, POST /run, /traces pages."""
+"""HTTP surface: judge workspace, contrast page, POST /run, /traces."""
 from __future__ import annotations
 
 import asyncio
@@ -21,16 +21,18 @@ from . import tracing
 from starlette.concurrency import run_in_threadpool
 
 from .agents import Claim
-from .demo import FALSE_CLAIMS, FIELDS, TEMPLATES, custom_claim
+from .causes import RULES
+from .demo import FIELDS, TEMPLATES, custom_claim, false_claims
 from .guard import (API_DOCS_CSP, RUNS_PER_VISITOR, BodyLimit, RateLimit, RequestLimiter,
                     SecurityHeaders, visitor)
+from .incidents import DEFAULT_INCIDENT, INCIDENTS
 from .limits import LimitReached, database_path, run_limiters
 from .llm import LLMError, get_client
 from .pipeline import BASE_ALERT, run_incident
 from .routing import SCOPES
-from .scenarios import alert_for
-from .workspace import (INJECTIONS, SCENARIOS, TOOL_CHOICES, Selection, render_error, render_home,
-                        render_report_page)
+from .scenarios import alert_for, incident_for
+from .workspace import (INJECTIONS, SCENARIOS, TOOL_CHOICES, Selection, render_contrast, render_error,
+                        render_home, render_report_page)
 
 _LOG = logging.getLogger(__name__)
 
@@ -57,6 +59,7 @@ app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), na
 
 _MAX_BODY = 8192
 _MAX_FORM = 16384
+_MAX_DEPTH = 20
 LIMITERS = run_limiters(database_path())
 _HHMM = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
@@ -68,6 +71,13 @@ def _html(page: str, status: int = 200, headers: dict | None = None) -> HTMLResp
 @app.get("/", response_class=HTMLResponse)
 def home():
     return _html(render_home())
+
+
+@app.get("/contrast", response_class=HTMLResponse)
+def contrast(claim: str = "tls_expiry"):
+    if claim not in RULES:
+        raise HTTPException(404, f"Unknown claim. Choose one of {', '.join(RULES)}.")
+    return _html(render_contrast(claim))
 
 
 # Async, so it does not wait for a worker thread while heavy reads hold them all.
@@ -105,6 +115,16 @@ async def _read_body(request: Request, limit: int) -> bytes:
     return bytes(body)
 
 
+def _nested_deeper_than(value, limit: int) -> bool:
+    level = [value]
+    for _ in range(limit):
+        level = [child for item in level if isinstance(item, (dict, list))
+                 for child in (item.values() if isinstance(item, dict) else item)]
+        if not level:
+            return False
+    return True
+
+
 async def _read_alert(request: Request) -> dict:
     body = await _read_body(request, _MAX_BODY)
     if not body:
@@ -115,6 +135,12 @@ async def _read_alert(request: Request) -> dict:
         raise HTTPException(422, "Alert must be a JSON object") from e
     if not isinstance(alert, dict):
         raise HTTPException(422, "Alert must be a JSON object")
+    if _nested_deeper_than(alert, _MAX_DEPTH):
+        raise HTTPException(422, "Alert is nested too deeply")
+    try:
+        json.dumps(alert, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError as e:  # half of a surrogate pair, which no reply could carry
+        raise HTTPException(422, "Alert text is not valid Unicode") from e
     for key in ("service", "severity", "signal", "source", "raw"):
         if key in alert and (not isinstance(alert[key], str) or len(alert[key]) > 2000):
             raise HTTPException(422, f"Invalid {key}")
@@ -183,7 +209,8 @@ def _parse_form(body: bytes) -> tuple[Selection, list[Claim]]:
     if scope not in TOOL_CHOICES:
         raise HTTPException(422, "Choose one of the listed tool options.")
     if inject != "custom":
-        return Selection(scenario, inject, scope=scope), FALSE_CLAIMS if inject == "preset" else []
+        planted = false_claims(incident_for(SCENARIOS[scenario])) if inject == "preset" else []
+        return Selection(scenario, inject, scope=scope), planted
     kind = form.get("claim_type")
     if kind not in TEMPLATES:
         raise HTTPException(422, "Choose one of the listed kinds of claim.")
@@ -224,7 +251,7 @@ async def demo_run(request: Request):
 @app.post("/demo/inject", response_class=HTMLResponse)
 async def demo_inject(request: Request):
     async def prepare():
-        return Selection(inject="preset"), BASE_ALERT, {"extra_claims": FALSE_CLAIMS}
+        return Selection(inject="preset"), BASE_ALERT, {"extra_claims": false_claims()}
     return await _run_page(request, prepare)
 
 
@@ -237,8 +264,8 @@ async def workspace_run(request: Request):
         selection, claims = _parse_form(await _read_body(request, _MAX_FORM))
         alert, inject, failure_point = alert_for(SCENARIOS[selection.scenario])
         alert["diagnostic_scope"] = selection.scope
-        return selection, alert, {"extra_claims": claims, "inject": inject,
-                                  "failure_point": failure_point}
+        return selection, alert, {"extra_claims": claims, "inject": inject, "failure_point": failure_point,
+                                  "incident": incident_for(SCENARIOS[selection.scenario])}
     return await _run_page(request, prepare)
 
 
@@ -248,7 +275,7 @@ def workspace_run_link():
 
 
 @app.post("/run")
-async def run(request: Request):
+async def run(request: Request, incident: str = DEFAULT_INCIDENT):
     provider = os.environ.get("LLM_PROVIDER", "stub").lower()
     token = os.environ.get("RUN_API_TOKEN")
     if provider != "stub" and not token:
@@ -256,9 +283,11 @@ async def run(request: Request):
     if token and not hmac.compare_digest(
             request.headers.get("authorization", "").encode(), f"Bearer {token}".encode()):
         raise HTTPException(401, "Valid run token required", headers={"WWW-Authenticate": "Bearer"})
+    if incident not in INCIDENTS:
+        raise HTTPException(422, f"Unknown incident. Choose one of {', '.join(INCIDENTS)}.")
     alert = await _read_alert(request)
     _check_visitor_runs(request)
-    return await run_in_threadpool(_run_guarded, alert, provider)
+    return await run_in_threadpool(_run_guarded, alert, provider, incident=incident)
 
 
 @app.exception_handler(sqlite3.Error)

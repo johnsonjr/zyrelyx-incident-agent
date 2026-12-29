@@ -172,6 +172,26 @@ def test_an_unreadable_content_length_is_refused():
     assert _echo().post("/", content=b"x", headers={"content-length": "lots"}).status_code == 413
 
 
+# ---------------------------------------------------------------- alerts the server can't echo back
+
+
+@pytest.mark.parametrize("body", [
+    b'{"summary": "\\ud800"}', b'{"\\udfff": 1}', b'{"a": [{"b": "x\\ud83d"}]}',
+    b'{"a": ' + b"[" * 3000 + b"]" * 3000 + b"}", b'{"a": ' * 21 + b"1" + b"}" * 21,
+    b"[" * 8000, b'{"a": NaN}', b'{"a": 1e999}', b'"text"', b"\xff",
+])
+def test_alerts_that_would_crash_a_run_are_refused_before_it_starts(body, monkeypatch):
+    monkeypatch.setattr(server, "run_incident", lambda *_, **__: pytest.fail("a run started"))
+    response = client.post("/run", content=body)
+    assert response.status_code == 422
+    _assert_headers(response)
+
+
+def test_ordinary_nested_and_non_latin_alerts_still_run():
+    alert = {"service": "payments-api", "summary": "\u652f\u6255\u5931\u6557 \U0001f525", "labels": {"team": ["db", {"tier": 1}]}}
+    assert client.post("/run", json=alert).status_code == 200
+
+
 # ---------------------------------------------------------------- request limit
 
 

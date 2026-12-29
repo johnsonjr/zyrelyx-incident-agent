@@ -1,8 +1,10 @@
 # Demo script: Verified Incident Response v2
 
 **Video:** 180 seconds at most, one screen recording of the judge workspace.
-**Record against:** the Compose stack, at `http://127.0.0.1:8080` or its tunnel
-address. Start it with `docker compose up --build --detach --wait`.
+**Record against:** https://zyrelyx-demo.tailfd8ca3.ts.net, or the same Compose
+stack at `http://127.0.0.1:8080`. Start it with
+`docker compose up --build --detach --wait`. Rebuild first, so the page matches
+this script.
 
 The existing `demo/demo-video.mp4` shows v1 on a live model. This script replaces
 the one it was made from; `evidence/RECORDING_NOTES.md` covers that recording.
@@ -10,7 +12,11 @@ the one it was made from; `evidence/RECORDING_NOTES.md` covers that recording.
 > **Honesty rules**
 > - The page header must stay readable at least once in every run: it says
 >   "Deterministic stub mode", "$0 API spend" and "Synthetic telemetry".
-> - Never name a model or suggest live inference. Everything on screen is the stub.
+> - Every run on screen is the stub. Never suggest that a live model is running. The
+>   live results in Beat 6 are a saved report.
+> - Don't say that the verifier caught many model mistakes, or that one model is
+>   better. It rejected 2 of 212 claims, and there is one run per scenario.
+> - Say "supported cause", not "proven cause".
 > - Every number spoken must match the report on screen. If a report is
 >   regenerated, change the script to match it. Say failures as measured.
 > - Show nothing that the recorded build can't reproduce.
@@ -19,85 +25,91 @@ the one it was made from; `evidence/RECORDING_NOTES.md` covers that recording.
 
 | Number | Meaning | Source |
 |---|---|---|
-| 9 shipped, 6 rejected | Core outage with the three built-in false claims | The results page |
+| 29 days | When the certificate expires in the retry storm (INC-001) | The contrast page |
+| 5 seconds | From the expiry, 02:12:00, to the first failed handshake in INC-002 | The contrast page |
+| 12 shipped, 3 rejected | Retry storm with the three built-in false claims | The results page |
 | 3,920 against 500 | Observed and claimed retry peak | The `demo-wrongnum` card |
-| 10 of 10 | Scenarios passing the corrected suite | [Suite v2](evidence/v2/eval_suite_v2.md) |
+| 2 tool calls, 4 skipped | False alarm | The results page |
+| 15 of 15 | Scenarios passing the current suite | [Suite v3](evidence/v2/eval_suite_v3.md) |
 | 9 of 10 | Scenarios passing the original suite | [Suite v1](evidence/v2/eval_suite_v1.md) |
-| 4.46 ms | p95 run time, in process, over 100 runs | [Latency report](evidence/v2/bench_latency.md) |
+| 0 of 9,480 | False claims that shipped, against an independent answer key | [Answer key report](evidence/v2/oracle.md) |
+| 210 of 212 | Claims from three live models that shipped, with one run per scenario | [Live comparison](evidence/v2/live/comparison.md) |
 
-## Beat 1: the problem (0:00–0:20)
+## Beat 1: the problem (0:00–0:18)
 
-**On screen:** the workspace home page. Hold on the headline and the stub label.
+**On screen:** the workspace home page. Hold on the headline, "The model proposes.
+The evidence decides.", and the stub label above it.
 
-> "It's two a.m. and an incident report says the TLS certificate expired. It
-> sounds right. It's wrong, and it sends the team the wrong way. This agent
-> investigates an outage, and no claim ships unless the evidence backs it. The
-> telemetry here is synthetic, and every run is free and deterministic."
+> "It's two a.m. and the incident report says the TLS certificate expired. It
+> sounds right. Is it? A model can draft that sentence, but here it can't approve
+> it. Everything you'll see is synthetic, free and repeatable."
 
-## Beat 2: attack it (0:20–1:05)
+## Beat 2: same claim, different evidence (0:18–0:58)
 
 **On screen**
 
-1. Click **Run the incident — inject a false claim**.
-2. Hold on the result: 9 shipped, 6 rejected, and "All 3 injected false claims
-   were rejected".
-3. Scroll to **Injected claims**. Rest the cursor on the TLS card, then on the
-   wrong-number card and its chart.
+1. Click **Same claim, different evidence**.
+2. Rest on the **Rejected** card, INC-001, then on the **Shipped** card, INC-002.
+3. Scroll to **Every cause on every incident**.
 
-> "I'll add three false claims to the draft. All three are rejected, along with
-> three mistakes the stub drafted itself. The certificate claim cites a real log
-> line, but that line says it expires in twenty-nine days. This one says retries
-> peaked at five hundred a minute. The evidence says three thousand, nine hundred
-> and twenty."
+> "Two incidents, one claim. On the left, the certificate still has twenty-nine
+> days left, and the first error is a full connection pool. Rejected. On the right,
+> it did expire, and five seconds later the first handshake fails. Shipped. It's
+> the same rule both times, and it isn't told which incident it's reading. Four
+> causes, four incidents, and each cause ships only where it's true."
 
-## Beat 3: what would make it ship (1:05–1:30)
+## Beat 3: attack it (0:58–1:30)
+
+**On screen**
+
+1. Click **Workspace**, then **Run the incident — inject a false claim**.
+2. Hold on the result: "All 3 injected false claims were rejected", 12 shipped and
+   3 rejected.
+3. Scroll to the `demo-wrongnum` card and its chart.
+
+> "Now I'll add three false claims to a draft: a wrong cause, a made-up citation
+> and a wrong number. All three are rejected. This one says retries peaked at five
+> hundred a minute. The evidence says three thousand, nine hundred and twenty."
+
+## Beat 4: what would make it ship (1:30–1:50)
 
 **On screen:** stay on the wrong-number card. Rest on **What would make this claim
 ship?**, then click **Open full output: metrics:clients** to show the highlighted
 evidence.
 
-> "A rejection also says what would have to be true. Here, the exact range the
-> verifier accepts, and a corrected claim it has already checked. One click shows
-> the evidence that decided it."
+> "A rejection also says what would have to be true. Here is the range the verifier
+> accepts, and a corrected claim it has already checked. One click shows the
+> evidence that decided it."
 
-## Beat 4: the agent chooses its tools (1:30–1:55)
-
-**On screen**
-
-1. Click **Workspace**, choose **False alarm**, keep **Let the agent choose**, and
-   click **Run in stub mode**.
-2. Scroll to **How the agent chose its tools**.
-
-> "The agent doesn't call every tool every time. For this false alarm it checks
-> two sources, finds nothing wrong and stops. Every skipped tool is listed, with
-> the reason."
-
-## Beat 5: break it (1:55–2:20)
+## Beat 5: when nothing is wrong (1:50–2:12)
 
 **On screen**
 
-1. Click **Workspace**, choose **Tool failure** and click **Run in stub mode**.
-2. Hold on the **Degraded** note.
+1. Click **Workspace**. Under **Harder alerts**, choose **False alarm**. Choose
+   **No false claim**, keep **Let the agent choose**, and click **Run in stub mode**.
+2. Hold on "No incident found", then scroll to **How the agent chose its tools**.
 
-> "Now a metrics call fails with a rate limit. The run waits, retries and
-> finishes, and the report says exactly what it had to absorb."
+> "This alert is a false alarm. The agent makes two tool calls, skips four, and says
+> why. The report doesn't invent an outage. It lists what was checked and found
+> normal."
 
-## Beat 6: results (2:20–2:48)
+## Beat 6: results (2:12–2:45)
 
-**On screen:** `evidence/v2/eval_suite_v2.md` on GitHub, then
-`evidence/v2/bench_latency.md`.
+**On screen:** `evidence/v2/oracle.md` on GitHub, then `evidence/v2/eval_suite_v3.md`,
+then `evidence/v2/live/comparison.md`.
 
-> "On the free stub, ten of ten scenarios pass, and every planted false claim is
-> rejected. Under our original expectations it's nine of ten, and we publish that
-> miss. Ninety-five percent of normal runs finish within four and a half
-> milliseconds, because there's no model call in them."
+> "On the free stub, fifteen of fifteen scenarios pass. Against a separate answer
+> key, none of nine thousand, four hundred and eighty false claims shipped. Under our
+> original expectations it's nine of ten, and we publish that miss. We also ran three
+> live models, once per scenario. Of their two hundred and twelve claims, two were
+> rejected. Both named the cause before the evidence was in."
 
-## Beat 7: close (2:48–3:00)
+## Beat 7: close (2:45–3:00)
 
-**On screen:** the README's `docker compose up --build` command.
+**On screen:** the README's live link and its `docker compose up --build` command.
 
-> "One command runs it, free, on your own machine. Try to get a false claim past
-> it."
+> "It's live at the link below, and one command runs it on your own machine. Try to
+> get a false claim past it."
 
 ## Before recording
 

@@ -1,0 +1,104 @@
+{
+  "worlds": 200,
+  "seed": 2026,
+  "groups": {
+    "false": {
+      "claims": 9480,
+      "shipped": 0,
+      "rejected": 9480
+    },
+    "bad citation": {
+      "claims": 8790,
+      "shipped": 0,
+      "rejected": 8790
+    },
+    "true": {
+      "claims": 2930,
+      "shipped": 2930,
+      "rejected": 0
+    },
+    "near miss": {
+      "claims": 1139,
+      "shipped": 1139,
+      "rejected": 0
+    },
+    "loosely cited": {
+      "claims": 2958,
+      "shipped": 0,
+      "rejected": 2958
+    }
+  },
+  "by_kind": {
+    "config": {
+      "true": 200,
+      "true wrong": 0,
+      "false": 600,
+      "false wrong": 0
+    },
+    "deploy": {
+      "true": 293,
+      "true wrong": 0,
+      "false": 879,
+      "false wrong": 0
+    },
+    "health": {
+      "true": 400,
+      "true wrong": 0,
+      "false": 400,
+      "false wrong": 0
+    },
+    "log_pattern": {
+      "true": 400,
+      "true wrong": 0,
+      "false": 800,
+      "false wrong": 0
+    },
+    "metric_change": {
+      "true": 1400,
+      "true wrong": 0,
+      "false": 5438,
+      "false wrong": 0
+    },
+    "root_cause": {
+      "true": 58,
+      "true wrong": 0,
+      "false": 742,
+      "false wrong": 0
+    },
+    "within_limit": {
+      "false": 621,
+      "false wrong": 0,
+      "true": 179,
+      "true wrong": 0
+    }
+  },
+  "by_cause": {
+    "retry_storm_pool_saturation": {
+      "true": 15,
+      "true wrong": 0,
+      "false": 185,
+      "false wrong": 0
+    },
+    "tls_expiry": {
+      "false": 185,
+      "false wrong": 0,
+      "true": 15,
+      "true wrong": 0
+    },
+    "db_crash": {
+      "false": 185,
+      "false wrong": 0,
+      "true": 15,
+      "true wrong": 0
+    },
+    "traffic_surge": {
+      "false": 187,
+      "false wrong": 0,
+      "true": 13,
+      "true wrong": 0
+    }
+  },
+  "problems": 0,
+  "examples": [],
+  "passed": true
+}

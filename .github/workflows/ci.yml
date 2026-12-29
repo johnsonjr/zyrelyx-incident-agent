@@ -38,12 +38,18 @@ jobs:
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest
+      - name: Stub eval, suite v3 (four incidents)
+        run: python -m eval.run_eval --provider stub --suite v3 --out /tmp/ci-eval/v3
       - name: Stub eval, suite v2
         run: python -m eval.run_eval --provider stub --suite v2 --out /tmp/ci-eval/v2
       - name: Stub eval, suite v1 (original pre-registration)
         run: python -m eval.run_eval --provider stub --suite v1 --out /tmp/ci-eval/v1
       - name: Breaker
         run: python -m eval.breaker --out /tmp/ci-eval/breaker
+      - name: Verifier against an independent answer key
+        run: python -m eval.oracle --out /tmp/ci-eval/oracle
+      - name: Published live results, judged again offline
+        run: python -m eval.live_run --check
       - name: Stub latency benchmark
         run: python -m eval.bench_latency --out /tmp/ci-eval/latency
 

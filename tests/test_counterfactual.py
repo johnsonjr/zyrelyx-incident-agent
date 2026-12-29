@@ -11,15 +11,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import agents, tracing
-from app.agents import METRIC_SOURCES, REJECTION_CODES, Claim
+from app.agents import ALERT_LIMITS, METRIC_SOURCES, REJECTION_CODES, Claim
+from app.causes import RULES, Change, apply_changes
 from app.counterfactual import counterfactual
-from app.demo import FALSE_CLAIMS, TEMPLATES, field_name
-from app.evidence import CAUSES
+from app.demo import FALSE_CLAIMS, TEMPLATES, false_claims, field_name
+from app.incidents import INCIDENTS
 from app.llm import StubLLM
 from app.pipeline import run_incident
-from app.scenarios import alert_for
+from app.scenarios import alert_for, incident_for
 from app.server import app
-from app.telemetry import TelemetryService, ToolError
+from app.telemetry import TelemetryService, ToolError, collect_all
 from app.workspace import SCENARIOS, Selection, render_report_page
 
 client = TestClient(app)
@@ -31,7 +32,7 @@ XSS = '"><img src=x onerror=alert(1)><script>alert(2)</script>'
 
 def _report(*claims, scenario="s01", **alert):
     return run_incident({**alert_for(SCENARIOS[scenario])[0], **alert}, client=StubLLM(),
-                        extra_claims=list(claims))
+                        extra_claims=list(claims), incident=incident_for(SCENARIOS[scenario]))
 
 
 def _reject(kind, citations, facts, scenario="s01", text="A claim.", **alert):
@@ -42,6 +43,11 @@ def _reject(kind, citations, facts, scenario="s01", text="A claim.", **alert):
 
 def _ships(kind, citations, facts, outputs):
     return agents.verify_claim(Claim("x", "-", kind, citations, facts), outputs) is None
+
+
+def _changed(outputs, note):
+    """The evidence with a note's changes made."""
+    return apply_changes(outputs, [Change(**{"series": None, **change}) for change in note["evidence_changes"]])
 
 
 # ---------------------------------------------------------------- every code
@@ -62,11 +68,11 @@ def _ships(kind, citations, facts, outputs):
      "6 before and 0 after. This run only looked at 02:00 to 02:05"),
     ("unsupported_facts", "metric_change", ["metrics:pool"], {**POOL, "to": 400}, "change_claim",
      "it peaked at 40"),
-    ("unsupported_root_cause", "root_cause", ["metrics:pool"], {"cause": "db_crash"}, "not_provable",
-     "database CPU stayed between 34% and 36%"),
+    ("unsupported_root_cause", "root_cause", ["metrics:pool"], {"cause": "db_crash"}, "different_evidence",
+     "db_cpu_pct at 02:09, 02:10 and 02:11: no reading, instead of 34, 35 and 36"),
 ])
 def test_each_rejection_code_gets_its_own_note(code, kind, citations, facts, fix, words):
-    scenario = "false-alarm" if code == "insufficient_evidence" else "s01"
+    scenario = "s14" if code == "insufficient_evidence" else "s01"
     record = _reject(kind, citations, facts, scenario)
     assert record["reason_code"] == code
     assert record["counterfactual"]["fix"] == fix
@@ -109,7 +115,7 @@ def test_evidence_malformed_past_where_the_verifier_read_does_not_stop_the_run(c
 
 def test_a_skipped_source_says_why_and_how_to_collect_it():
     record = _reject("health", ["health:payments-api"],
-                     {"service": PAY, "status_summary": "healthy_throughout"}, "false-alarm")
+                     {"service": PAY, "status_summary": "healthy_throughout"}, "s14")
     note = record["counterfactual"]
     assert note["condition"].startswith(
         "health:payments-api is a real source, but this run skipped it because "
@@ -124,7 +130,7 @@ def test_following_the_rerun_advice_settles_the_claim():
     claim = Claim("x", "-", "health", ["health:payments-api"],
                   {"service": PAY, "status_summary": "healthy_throughout"})
     assert "x" in {c["id"] for c in _report(
-        claim, scenario="false-alarm", diagnostic_scope="full")["claims_shipped"]}
+        claim, scenario="s14", diagnostic_scope="full")["claims_shipped"]}
 
 
 def test_a_made_up_source_is_never_blamed_on_routing():
@@ -141,10 +147,11 @@ def test_a_mix_of_skipped_and_made_up_sources_explains_both():
     assert note["counterfactual"]["rerun"]["diagnostic_scope"] == "full"
 
 
-def test_collecting_a_skipped_source_is_not_said_to_prove_an_unprovable_cause():
+def test_a_cause_whose_source_was_skipped_is_offered_a_check_and_no_promise():
     note = _reject("root_cause", ["logs:payments-api"], {"cause": "tls_expiry"}, "s10")["counterfactual"]
-    assert note["fix"] == "not_provable" and note["rerun"]["diagnostic_scope"] == "full"
-    assert note["condition"].endswith("because the verifier has no check that can confirm this cause.")
+    assert note["fix"] == "collect_evidence" and note["rerun"]["diagnostic_scope"] == "full"
+    assert note["condition"].endswith("so the verifier can check the claim.")
+    assert "would ship" not in note["condition"] and "evidence_changes" not in note
 
 
 def test_a_skipped_source_the_claim_does_not_need_is_not_asked_for():
@@ -204,6 +211,17 @@ def test_the_accepted_ranges_are_the_verifiers_own(metric):
             assert agrees[0 if end == "from" else 1] is expected, (end, value)
 
 
+def test_a_limit_that_was_passed_names_the_first_reading_over_it():
+    note = _reject("within_limit", ["metrics:http"], {"metric": "p99_ms"})["counterfactual"]
+    assert note["condition"] == (
+        "Every p99_ms reading would have to be 500 or less. 20 of 29 were higher, the first at 02:09 with 760. "
+        "A claim that it went from 214.4 to 4,800 would ship.")
+    assert note["corrected_claim"]["kind"] == "metric_change" and note["fix"] == "change_claim"
+    empty = _reject("within_limit", ["metrics:http"], {"metric": "p99_ms"}, window=["01:00", "01:20"])
+    assert empty["reason_code"] == "insufficient_evidence"
+    assert "captured none between 01:00 and 01:20" in empty["counterfactual"]["condition"]
+
+
 def test_a_change_in_the_wrong_direction_is_named():
     note = _reject("metric_change", ["metrics:http"],
                    {"metric": "requests_per_min", "from": 1300, "to": 1200})["counterfactual"]
@@ -245,26 +263,65 @@ def test_an_empty_window_asks_for_another_time_not_the_same_source_again():
 
 # ---------------------------------------------------------------- root causes
 
-@pytest.mark.parametrize("cause", sorted(set(CAUSES) - {agents.ROOT_CAUSE}))
-def test_causes_the_verifier_cannot_confirm_are_not_given_false_hope(cause):
-    cited = sorted(agents._required_sources("root_cause", {"cause": cause}))
-    note = _reject("root_cause", cited, {"cause": cause})["counterfactual"]
-    assert note["fix"] == "not_provable"
-    assert "no check that can confirm this cause" in note["condition"]
-    assert note["corrected_claim"]["facts"] == {"cause": agents.ROOT_CAUSE}
+_TRUE = {"INC-001": agents.ROOT_CAUSE, "INC-002": "tls_expiry", "INC-003": "db_crash", "INC-004": "traffic_surge"}
+
+
+@pytest.mark.parametrize("incident", sorted(INCIDENTS))
+@pytest.mark.parametrize("cause", sorted(RULES))
+def test_a_wrong_cause_names_the_evidence_that_would_make_it_right(cause, incident):
+    if _TRUE[incident] == cause:
+        return
+    claim = Claim("x", "A claim.", "root_cause", sorted(RULES[cause].sources), {"cause": cause})
+    report = run_incident({"service": PAY, "diagnostic_scope": "full"}, client=StubLLM(), extra_claims=[claim],
+                          incident=incident)
+    record = next(r for r in report["claims_rejected"] if r["claim_id"] == "x")
+    note, outputs = record["counterfactual"], report["tool_outputs"]
+    assert record["reason_code"] == "unsupported_root_cause" and note["fix"] == "different_evidence"
+    assert note["condition"].startswith("It would ship if the evidence were different here:\n- ")
+    assert not _ships("root_cause", record["citations"], record["facts"], outputs)
+    assert _ships("root_cause", record["citations"], record["facts"], _changed(outputs, note))
+    # And the note says which cause this evidence does support.
+    assert note["corrected_claim"]["facts"] == {"cause": _TRUE[incident]}
+    assert note["condition"].endswith(f"The cause this evidence does support: {RULES[_TRUE[incident]].title}.")
 
 
 def test_an_unheard_of_cause_has_no_evidence_to_ask_for():
     note = _reject("root_cause", ["metrics:pool"], {"cause": "gremlins"})["counterfactual"]
-    assert note["fix"] == "not_provable" and "no evidence could confirm it" in note["condition"]
+    assert note["fix"] == "not_provable" and "no rule for this cause, so no evidence could confirm it" in (
+        note["condition"])
 
 
-def test_an_incomplete_chain_names_the_missing_link():
+def test_an_incomplete_chain_names_what_is_missing_and_that_the_window_was_short():
     note = _reject("root_cause", STORM, {"cause": agents.ROOT_CAUSE}, "s10")["counterfactual"]
-    assert note["missing_links"] == ["pool reaches 40 of 40 (not in the cited output)"]
+    assert note["unmet_checks"] == ["4. Pool: then the pool reaches 40 of 40 (here: 38 at most, at 02:10)"]
+    assert note["condition"] == (
+        "It would ship if the evidence were different here:\n- pool_active at 02:09: 40, instead of 33\n"
+        "This run only looked at 02:00 to 02:10. A longer window could settle it.")
+    assert note["fix"] == "collect_evidence"
     late = _reject("root_cause", STORM, {"cause": agents.ROOT_CAUSE}, window=["02:08", "02:30"],
                    diagnostic_scope="full")["counterfactual"]
-    assert late["missing_links"][0] == "checkout-api v2.14.0 ships (not in the cited output)"
+    assert late["unmet_checks"][0] == "1. Deploy: a checkout-api deploy (here: none on record)"
+
+
+def test_missing_minutes_are_asked_for_and_never_filled_in():
+    outputs = collect_all("INC-004")
+    series = outputs["metrics:http"]["series"]
+    series["requests_per_min"] = [p for p in series["requests_per_min"] if not "02:10" <= p["ts"][11:16] <= "02:12"]
+    record = agents.verify_all([Claim("x", "-", "root_cause", ["metrics:clients", "metrics:http"],
+                                      {"cause": "traffic_surge"})], outputs)[1][0]
+    assert "rises between 02:10 and 02:13, and p99_ms passes 500 at 02:11" in record["reason"]
+    note = counterfactual(record, outputs, {"skipped_tools": [], "initial_tools": ["x"]})
+    assert note["condition"] == ("It would ship if the evidence were different here:\n"
+                                 "- requests_per_min at 02:11 and 02:12: 1,800, where there are none")
+    assert _ships("root_cause", record["citations"], record["facts"], _changed(outputs, note))
+
+
+def test_a_cause_that_no_edit_could_rescue_lists_its_checks_and_promises_nothing():
+    outputs = {"metrics:pool": {"service": PAY, "series": {"pool_active": [], "pool_wait": [], "db_cpu_pct": []}}}
+    record = agents.verify_all([Claim("x", "-", "root_cause", ["metrics:pool"], {"cause": "db_crash"})], outputs)[1][0]
+    note = counterfactual(record, outputs, {"skipped_tools": [], "initial_tools": ["x"]})
+    assert note["condition"].startswith("It would ship only if all of this held:\n- Database readings: missing for 3")
+    assert "evidence_changes" not in note and len(note["unmet_checks"]) == 3
 
 
 # ---------------------------------------------------------------- malformed facts
@@ -308,11 +365,12 @@ def _random_claims(rng, count):
         "metric_change": lambda: {"metric": rng.choice(sorted(METRIC_SOURCES)),
                                   "from": rng.choice((0, 12, 40, 210, 1200, .1)),
                                   "to": rng.choice((0, 18, 40, 137, 500, 1200, 3900, 4800))},
+        "within_limit": lambda: {"metric": rng.choice(sorted(ALERT_LIMITS))},
         "log_pattern": lambda: {"service": rng.choice((PAY, SHOP)), "from_time": rng.choice(times),
                                 "pattern": rng.choice(("connection", "TLS", "deploy", "request", "zzz"))},
         "health": lambda: {"service": rng.choice((PAY, SHOP)),
                            "status_summary": rng.choice(("degraded", "healthy_throughout"))},
-        "root_cause": lambda: {"cause": rng.choice([*CAUSES, "gremlins"])},
+        "root_cause": lambda: {"cause": rng.choice([*RULES, "gremlins"])},
     }
     for i in range(count):
         kind = rng.choice(sorted(values))
@@ -325,12 +383,14 @@ def _random_claims(rng, count):
 @pytest.mark.parametrize("window", [None, ["02:00", "02:05"], ["02:00", "02:10"], ["02:09", "02:30"],
                                     ["01:00", "01:20"]])
 @pytest.mark.parametrize("scope", ["adaptive", "full", "health"])
-def test_every_suggested_change_really_ships(window, scope, caplog):
-    """For random claims: a corrected claim passes the verifier, and adding the
-    record a note asks for makes the original facts pass."""
+@pytest.mark.parametrize("incident", sorted(INCIDENTS))
+def test_every_suggested_change_really_ships(incident, window, scope, caplog):
+    """For random claims: a corrected claim passes the verifier, and so do the
+    original facts once the evidence says what the note asks for."""
     alert = {"service": PAY, "signal": "health check failing", "diagnostic_scope": scope,
              **({"window": window} if window else {})}
-    report = run_incident(alert, client=StubLLM(), extra_claims=list(_random_claims(random.Random(7), 250)))
+    report = run_incident(alert, client=StubLLM(), extra_claims=list(_random_claims(random.Random(7), 250)),
+                          incident=incident)
     outputs, seen = report["tool_outputs"], set()
     before = copy.deepcopy(outputs)
     for record in report["claims_rejected"]:
@@ -345,6 +405,10 @@ def test_every_suggested_change_really_ships(window, scope, caplog):
             seen.add("evidence")
             added = {**outputs, needed["output"]: [*outputs[needed["output"]], needed["record"]]}
             assert _ships(record["kind"], [needed["output"]], record["facts"], added), (record, note)
+        if "evidence_changes" in note:
+            seen.add("changes")
+            cited = note.get("required_citations", record["citations"])
+            assert _ships(record["kind"], cited, record["facts"], _changed(outputs, note)), (record, note)
         if note["fix"] == "change_claim":
             assert "corrected_claim" in note and "would ship" in note["condition"]
         for cid in note.get("rerun", {}).get("collect", []):
@@ -352,13 +416,13 @@ def test_every_suggested_change_really_ships(window, scope, caplog):
     assert outputs == before
     assert "No counterfactual" not in caplog.text
     if window is None and scope == "full":
-        assert seen == {"corrected", "evidence"}
+        assert seen == {"corrected", "evidence", "changes"}
 
 
 @pytest.mark.parametrize("sid", sorted(SCENARIOS))
 def test_every_rejection_in_every_incident_has_a_note(sid):
-    report = _report(*FALSE_CLAIMS, scenario=sid)
-    assert report["claims_rejected"]
+    report = _report(*false_claims(incident_for(SCENARIOS[sid])), scenario=sid)
+    assert len(report["claims_rejected"]) >= 3
     assert all(r["counterfactual"]["condition"] for r in report["claims_rejected"])
 
 
@@ -387,14 +451,14 @@ def _card(page, claim_id):
 
 def test_every_rejected_card_shows_its_note_and_no_shipped_card_does():
     page = client.post("/demo/inject").text
-    assert page.count("What would make this claim ship?") == 6
+    assert page.count("What would make this claim ship?") == 3
     assert "any peak between 3,411 and 4,505 is close enough" in _card(page, "demo-wrongnum")
     assert "Skipped source." not in page
     assert "What would make" not in _card(page, "c1")
 
 
 def test_a_skipped_source_hint_leads_to_a_run_that_settles_the_claim():
-    form = _form("health", "false-alarm", service=PAY, citations="health:payments-api",
+    form = _form("health", "s14", service=PAY, citations="health:payments-api",
                  status_summary="healthy_throughout")
     page = client.post("/workspace/run", data=form).text
     card = _card(page, "demo-custom")
@@ -405,7 +469,7 @@ def test_a_skipped_source_hint_leads_to_a_run_that_settles_the_claim():
 
 
 def test_a_made_up_source_gets_no_skipped_hint():
-    page = client.post("/workspace/run", data=_form("health", "false-alarm", citations="health:nope")).text
+    page = client.post("/workspace/run", data=_form("health", "s14", citations="health:nope")).text
     card = _card(page, "demo-custom")
     assert "No evidence source named “health:nope” exists" in card and "Skipped source." not in card
 
@@ -428,7 +492,7 @@ def test_hostile_values_quoted_in_a_note_are_escaped(kind, field):
 
 def test_hostile_fact_names_and_skip_reasons_are_escaped():
     report = _report(Claim("x", "-", "health", ["health:payments-api"], {
-        "service": PAY, "status_summary": "degraded", XSS: 1}), scenario="false-alarm")
+        "service": PAY, "status_summary": "degraded", XSS: 1}), scenario="s14")
     record = next(r for r in report["claims_rejected"] if r["claim_id"] == "x")
     report["routing_decisions"]["skipped_tools"][0]["reason"] = XSS
     record["counterfactual"] = counterfactual(record, report["tool_outputs"], report["routing_decisions"])

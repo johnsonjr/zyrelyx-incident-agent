@@ -12,9 +12,36 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
+from .causes import RETRY_STORM, RULES, SPLIT
 from .llm import LLMClient, LLMError, Usage
-from .routing import AREAS
+from .routing import AREAS, LIMITS, read_signs
 from .telemetry import TelemetryService
+
+METRIC_SOURCES = {
+    "retry_attempts_per_min": "metrics:clients",
+    "checkout_share_pct": "metrics:clients",
+    "pool_active": "metrics:pool",
+    "pool_wait": "metrics:pool",
+    "p99_ms": "metrics:http",
+    "error_rate_5xx_pct": "metrics:http",
+    "requests_per_min": "metrics:http",
+}
+ALERT_LIMITS = {metric: limit for limits in LIMITS.values() for metric, limit in limits.items()}
+ROOT_CAUSE = RETRY_STORM
+ROOT_SOURCES = RULES[ROOT_CAUSE].sources
+FACT_FIELDS = {
+    "deploy": {"service", "version", "time"},
+    "config": {"service", "setting", "value"},
+    "metric_change": {"metric", "from", "to"},
+    "within_limit": {"metric"},
+    "log_pattern": {"service", "pattern", "from_time"},
+    "health": {"service", "status_summary"},
+    "root_cause": {"cause"},
+}
+
+# Output limits. Models that reason spend part of them before they answer, and
+# OpenRouter gives some models at least 1,024 tokens for that.
+TRIAGE_TOKENS, DRAFT_TOKENS = 1500, 4000
 
 TRIAGE_SYSTEM = (
     "TRIAGE agent for an incident-response system. Reply with JSON only: "
@@ -22,23 +49,38 @@ TRIAGE_SYSTEM = (
     f'"suspected_area": "{"|".join(AREAS)}"}}. No prose outside the JSON.'
 )
 
-DRAFT_SYSTEM = (
-    "DRAFT agent for an incident-response system. You write incident-report "
-    "claims from telemetry evidence. Reply with JSON only: "
-    '{"claims": [{"text": str, "kind": str, "citations": [output_id], '
-    '"facts": {...}}]}. Allowed kinds and facts schemas: '
-    'deploy {service, version, time "HH:MM:SS"}; '
-    'config {service, setting, value}; '
-    'metric_change {metric, from, to} with metric one of '
-    'retry_attempts_per_min, pool_active, pool_wait, p99_ms, '
-    'error_rate_5xx_pct, checkout_share_pct, requests_per_min; '
-    'log_pattern {service, pattern, from_time "HH:MM"}; '
-    'health {service, status_summary: healthy_throughout|degraded}; '
-    'root_cause {cause} with cause one of tls_expiry, db_crash, '
-    'traffic_surge, retry_storm_pool_saturation. '
-    "Cite only output ids present in the evidence. State numbers as the "
-    "evidence shows them; unsupported claims will be rejected by a verifier."
-)
+
+def _listed(pairs) -> str:
+    return "; ".join(f"{name} cites {source}" for name, source in pairs)
+
+
+# Built from the verifier's own tables, so it can't ask for what the verifier would refuse.
+DRAFT_SYSTEM = "\n".join((
+    "DRAFT agent for an incident-response system. You write incident-report claims from telemetry evidence. "
+    "A verifier then checks each claim against the raw telemetry and rejects any that the evidence does not "
+    "support, so claim only what you can see.",
+    "",
+    'Reply with JSON only: {"claims": [{"text": str, "kind": str, "citations": [output_id], "facts": {...}}]}.',
+    "",
+    "These are the allowed kinds, their facts and the output ids each has to cite. Cite exactly those ids, no "
+    "more and no fewer.",
+    '- deploy {service "checkout-api|payments-api", version "v1.2.3", time "HH:MM:SS"}: cites events:deploys',
+    '- config {service, setting "max_retries|backoff_ms", value "digits, as text"}: cites logs:<service>',
+    '- log_pattern {service, pattern, from_time "HH:MM"}: cites logs:<service>. The pattern is text copied from '
+    "a log line, and from_time is when a line first contains it",
+    '- health {service, status_summary "healthy_throughout|degraded"}: cites health:<service>',
+    f"- metric_change {{metric, from, to}}: from is the average before {SPLIT}, to is the highest reading from "
+    f"{SPLIT} on. {_listed(METRIC_SOURCES.items())}",
+    "- within_limit {metric}: the metric never passed its alert limit. The limits are "
+    f"{', '.join(f'{metric} {limit}' for metric, limit in ALERT_LIMITS.items())}. Cites what metric_change does",
+    "- root_cause {cause}: "
+    + _listed((cause, ", ".join(sorted(rule.sources))) for cause, rule in RULES.items()),
+    "",
+    "Give at most 12 claims, each with one short sentence as its text. Give at most one root_cause, the one the "
+    "evidence supports best. If the evidence shows nothing wrong, report health and within_limit claims and no "
+    "root_cause.",
+))
+
 
 @dataclass
 class Claim:
@@ -50,72 +92,60 @@ class Claim:
 
 
 def triage(client: LLMClient, alert: dict) -> tuple[dict, Usage]:
-    raw, usage = client.complete_json(TRIAGE_SYSTEM, json.dumps(alert))
+    raw, usage = client.complete_json(TRIAGE_SYSTEM, json.dumps(alert), max_tokens=TRIAGE_TOKENS)
     fields = {"severity", "service", "summary", "suspected_area"}
     if (not isinstance(raw, dict) or raw.keys() != fields
             or any(not isinstance(v, str) or not v.strip() or len(v) > 500
                    for v in raw.values())
             or raw["severity"] not in {"SEV1", "SEV2", "SEV3"}):
-        raise LLMError("invalid triage schema")
+        raise LLMError("invalid triage schema", usage)
     return raw, usage
 
 
+_SHORT_LOG = 10
+
+
 def summarize_evidence(tool_outputs: dict) -> str:
-    """Compact evidence pack for the drafting prompt."""
+    """Compact evidence pack for the drafting prompt. The verifier does not use
+    it: claims are checked against the full outputs."""
     pack: dict = {}
     for oid, data in tool_outputs.items():
         if oid.startswith("logs:"):
-            warns = [e for e in data if e["level"] in ("WARN", "ERROR")]
+            short = len(data) <= _SHORT_LOG
             pack[oid] = {"total_lines": len(data),
-                         "warn_error_sample": warns[:6]}
+                         "shown": "all" if short else "the first warnings and errors",
+                         "lines": data if short else [e for e in data if e["level"] in ("WARN", "ERROR")][:6]}
         elif oid.startswith("metrics:"):
-            pack[oid] = data  # series are small (31 points each)
+            pack[oid] = {"service": data["service"], "series": {
+                metric: {p["ts"][11:16]: p["value"] for p in points} for metric, points in data["series"].items()}}
+        elif oid.startswith("health:"):
+            failures = [sample["detail"] for sample in data if sample["status"] != 200]
+            pack[oid] = {"status": {sample["ts"][11:16]: sample["status"] for sample in data},
+                         "failures": [detail for i, detail in enumerate(failures) if detail not in failures[:i]]}
         else:
             pack[oid] = data
     return json.dumps(pack)
 
 
-def draft(client: LLMClient, alert: dict, tool_outputs: dict) -> tuple[list[Claim], Usage]:
-    user = ("ALERT:\n" + json.dumps(alert) + "\n\nEVIDENCE (tool outputs, "
-            "cite these ids):\n" + summarize_evidence(tool_outputs))
-    raw, usage = client.complete_json(DRAFT_SYSTEM, user, max_tokens=2500)
+def draft(client: LLMClient, alert: dict, triaged: dict, tool_outputs: dict) -> tuple[list[Claim], Usage]:
+    user = "\n\n".join((
+        f"ALERT:\n{json.dumps(alert)}",
+        f"TRIAGE (a first guess, made before any evidence was collected):\n{json.dumps(triaged)}",
+        f"EVIDENCE (tool outputs, cite these ids):\n{summarize_evidence(tool_outputs)}"))
+    raw, usage = client.complete_json(DRAFT_SYSTEM, user, max_tokens=DRAFT_TOKENS)
     if (not isinstance(raw, dict) or raw.keys() != {"claims"}
-            or not isinstance(raw["claims"], list) or len(raw["claims"]) > 50
-            or not raw["claims"]):
-        raise LLMError("invalid draft envelope")
+            or not isinstance(raw["claims"], list) or len(raw["claims"]) > 50):
+        raise LLMError("invalid draft envelope", usage)
     claims = []
     for i, entry in enumerate(raw["claims"], 1):
         # Only the envelope is checked here. Bad field values, including absent
         # citations, go to the verifier so each one is rejected on the record.
         if (not isinstance(entry, dict)
                 or entry.keys() | {"citations"} != {"text", "kind", "citations", "facts"}):
-            raise LLMError("invalid draft claim envelope")
+            raise LLMError("invalid draft claim envelope", usage)
         claims.append(Claim(id=f"c{i}", text=entry["text"], kind=entry["kind"],
                             citations=entry.get("citations"), facts=entry["facts"]))
     return claims, usage
-
-
-METRIC_SOURCES = {
-    "retry_attempts_per_min": "metrics:clients",
-    "checkout_share_pct": "metrics:clients",
-    "pool_active": "metrics:pool",
-    "pool_wait": "metrics:pool",
-    "p99_ms": "metrics:http",
-    "error_rate_5xx_pct": "metrics:http",
-    "requests_per_min": "metrics:http",
-}
-ROOT_SOURCES = {
-    "events:deploys", "logs:checkout-api", "metrics:clients", "metrics:pool",
-}
-ROOT_CAUSE = "retry_storm_pool_saturation"
-FACT_FIELDS = {
-    "deploy": {"service", "version", "time"},
-    "config": {"service", "setting", "value"},
-    "metric_change": {"metric", "from", "to"},
-    "log_pattern": {"service", "pattern", "from_time"},
-    "health": {"service", "status_summary"},
-    "root_cause": {"cause"},
-}
 
 
 REJECTION_CODES = frozenset({
@@ -168,6 +198,8 @@ def _valid_facts(kind: str, facts: dict) -> bool:
         return (isinstance(facts["metric"], str) and facts["metric"] in METRIC_SOURCES
                 and all(type(facts[key]) in (int, float) and 0 <= facts[key] <= 1e12
                         and math.isfinite(facts[key]) for key in ("from", "to")))
+    if kind == "within_limit":
+        return isinstance(facts["metric"], str) and facts["metric"] in ALERT_LIMITS
     if not all(isinstance(value, str) and value.strip() and len(value) <= 160
                for value in facts.values()):
         return False
@@ -193,8 +225,8 @@ def _deploy_matches(event: dict, service: str, version: str) -> bool:
 
 
 def _metric_values(points: list[dict]) -> tuple[float, float] | None:
-    baseline = [p["value"] for p in points if p["ts"][11:16] < "02:08"]
-    later = [p["value"] for p in points if p["ts"][11:16] >= "02:08"]
+    baseline = [p["value"] for p in points if p["ts"][11:16] < SPLIT]
+    later = [p["value"] for p in points if p["ts"][11:16] >= SPLIT]
     if not baseline or not later:
         return None
     return sum(baseline) / len(baseline), max(later)
@@ -211,59 +243,22 @@ def metric_agreement(facts: dict, baseline: float, peak: float) -> tuple[bool, b
 def _required_sources(kind: str, facts: dict) -> set[str]:
     if kind == "deploy":
         return {"events:deploys"}
-    if kind == "metric_change":
+    if kind in {"metric_change", "within_limit"}:
         return {METRIC_SOURCES[facts["metric"]]}
     if kind == "health":
         return {f"health:{facts['service']}"}
     if kind in {"config", "log_pattern"}:
         return {f"logs:{facts['service']}"}
-    return {
-        ROOT_CAUSE: ROOT_SOURCES,
-        "tls_expiry": {"logs:payments-api"},
-        "db_crash": {"metrics:pool"},
-        "traffic_surge": {"metrics:http"},
-    }.get(facts["cause"], set())
-
-
-def retry_storm_chain(cited: dict) -> tuple[list[str], list[str], str | None, str | None]:
-    """Timestamps of the four links: deploys, backoff_ms=0 log lines, first
-    minute with retries above 1,000, first minute with the pool at 40."""
-    deploys = [event["ts"] for event in cited["events:deploys"]
-               if _deploy_matches(event, "checkout-api", "v2.14.0")]
-    settings = [line["ts"] for line in cited["logs:checkout-api"]
-                if line["service"] == "checkout-api"
-                and {"retry_policy", "backoff_ms=0"} <= set(line["msg"].split())]
-    retries = cited["metrics:clients"]["series"].get("retry_attempts_per_min", [])
-    pool = cited["metrics:pool"]["series"].get("pool_active", [])
-    return (deploys, settings,
-            min((p["ts"] for p in retries if p["value"] > 1000), default=None),
-            min((p["ts"] for p in pool if p["value"] >= 40), default=None))
+    return set(RULES[facts["cause"]].sources) if facts["cause"] in RULES else set()
 
 
 def _root_cause(cause: str, cited: dict) -> tuple[str | None, Rejection | None]:
-    if cause == "tls_expiry":
-        future_expiry = any("expires in 29 days" in line["msg"]
-                            for line in cited["logs:payments-api"])
-        reason = "no causal evidence of TLS expiry"
-        if future_expiry:
-            reason += " (cited warning says expires in 29 days)"
-        return None, Rejection("unsupported_root_cause", reason)
-    if cause != ROOT_CAUSE:
-        return None, Rejection("unsupported_root_cause",
-                               "cited telemetry does not establish this root cause")
-
-    deploys, settings, first_retry, first_full = retry_storm_chain(cited)
-    retries = cited["metrics:clients"]["series"].get("retry_attempts_per_min", [])
-    pool = cited["metrics:pool"]["series"].get("pool_active", [])
-    retry_baseline = any(p["ts"][11:16] < "02:08" and p["value"] <= 1000 for p in retries)
-    pool_baseline = any(p["ts"][11:16] < "02:08" and p["value"] < 40 for p in pool)
-    if (retry_baseline and pool_baseline and first_retry and first_full
-            and any(deploy <= setting <= first_retry < first_full
-                    for deploy in deploys for setting in settings)):
-        return ("Likely cause: checkout-api v2.14.0 deployed with backoff_ms=0, "
-                "followed by elevated retries and payments-api pool saturation."), None
-    return None, Rejection("unsupported_root_cause",
-                           "retry-storm evidence chain is incomplete in the cited telemetry")
+    rule = RULES[cause](cited)
+    failed = [check for check in rule.checks() if not check.ok]
+    if not failed:
+        return rule.finding(), None
+    seen = "; ".join(f"{check.label.lower()}: {check.observed}" for check in failed)
+    return None, Rejection("unsupported_root_cause", f"{rule.refusal} ({seen})")
 
 
 def _verified_text(claim: Claim, tool_outputs: dict, skipped: dict) -> tuple[str | None, Rejection | None]:
@@ -312,6 +307,15 @@ def _match_evidence(kind: str, facts: dict, cited: dict) -> tuple[str | None, Re
         if all(metric_agreement(facts, baseline, peak)):
             return (f"{evidence['service']} {metric}: baseline average {baseline:.4g}, "
                     f"incident peak {peak:.4g}."), None
+    elif kind == "within_limit":
+        metric, limit = facts["metric"], ALERT_LIMITS[facts["metric"]]
+        points = evidence["series"].get(metric, [])
+        if not points:
+            return None, Rejection("insufficient_evidence", "the cited output has no samples of this metric")
+        highest = max(p["value"] for p in points)
+        if highest <= limit:
+            return (f"{evidence['service']} {metric} stayed within its alert limit of {limit}: at most {highest:.4g} "
+                    f"in {len(points)} samples, {points[0]['ts'][11:16]} to {points[-1]['ts'][11:16]}."), None
     elif kind == "log_pattern":
         pattern = facts["pattern"]
         matches = sorted((e for e in evidence if e["service"] == service
@@ -391,13 +395,34 @@ def build_timeline(shipped: list[Claim]) -> list[dict]:
                 key=lambda mark: (mark[0], mark[1].id))]
 
 
-def postmortem(shipped: list[Claim]) -> str:
+def conclude(shipped: list[Claim], tool_outputs: dict, service: str) -> str:
+    """What the run settled. It follows from the verdicts and the evidence, so
+    the drafter cannot declare that a cause was found or that nothing is wrong."""
+    if not shipped:
+        return "insufficient_evidence"
+    if any(claim.kind == "root_cause" for claim in shipped):
+        return "cause_confirmed"
+    looked = {*LIMITS, f"health:{service}"} <= tool_outputs.keys()
+    return ("no_incident" if looked and not any(sign.abnormal for sign in read_signs(tool_outputs))
+            else "cause_not_confirmed")
+
+
+_FOLLOW_UP = {
+    "no_incident": ("No incident found: in the evidence collected, metrics stayed within their alert limits and "
+                    "nothing failed.",
+                    ("Check the rule or probe that raised this alert.",)),
+    "cause_not_confirmed": ("No supported cause: no root-cause claim passed its checks. The findings below did.",
+                            ("Treat the cause as open. The notes on rejected claims say what is missing.",)),
+}
+
+
+def postmortem(shipped: list[Claim], outcome: str) -> str:
     if not shipped:
         return "Insufficient evidence: no supported claims were verified."
-    lines = ["Verified findings"]
-    lines += [f"- {c.text} [{', '.join(c.citations)}]" for c in shipped]
-    if any(c.kind == "root_cause" and c.facts["cause"] == ROOT_CAUSE for c in shipped):
-        lines += ["Suggested actions", "- Restore retry backoff.",
-                  "- Alert on connection pool saturation.",
-                  "- Review retry-policy changes before deployment."]
-    return "\n".join(lines)
+    causes = list(dict.fromkeys(RULES[claim.facts["cause"]] for claim in shipped if claim.kind == "root_cause"))
+    headline, actions = _FOLLOW_UP.get(outcome, (
+        f"Supported cause: {'; '.join(cause.title for cause in causes)}.",
+        dict.fromkeys(action for cause in causes for action in cause.actions)))
+    return "\n".join([headline, "", "Verified findings",
+                      *(f"- {claim.text} [{', '.join(claim.citations)}]" for claim in shipped),
+                      "", "Suggested actions", *(f"- {action}" for action in actions)])

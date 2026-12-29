@@ -13,9 +13,10 @@ from threading import BoundedSemaphore, Thread
 
 from . import agents
 from .counterfactual import counterfactual
+from .incidents import DEFAULT_INCIDENT, INCIDENTS
 from .llm import LLMError, StubLLM, Usage, get_client
 from .routing import KNOWN_SERVICES, SCOPES, Router, no_telemetry, start_area
-from .telemetry import SCENARIO_ID, TelemetryService, ToolError
+from .telemetry import TelemetryService, ToolError
 from .tracing import TRACER
 
 BASE_ALERT = {
@@ -32,7 +33,7 @@ DEFAULT_DEADLINE_SECONDS = 20.0
 def _provider_step(client, fn, deadline):
     if type(client) is StubLLM:
         return fn(client)
-    remaining = min(8.0, deadline - time.monotonic())
+    remaining = min(client.timeout, deadline - time.monotonic())
     if remaining <= 0 or not _PROVIDER_SLOTS.acquire(blocking=False):
         raise LLMError("provider capacity or deadline exhausted")
     result = Future()
@@ -78,22 +79,29 @@ def _call_tool(name: str, fn, notes: list[str], deadline: float, max_attempts: i
     return None, False
 
 
-def _llm_step(client, fn, notes: list[str], step: str, deadline: float):
-    """Run an LLM step; on provider failure, fall back to the stub for that
-    step and declare it in the degraded-mode notes."""
+def _llm_step(client, fn, notes: list[str], step: str, deadline: float, usage: Usage):
+    """Run an LLM step. If the provider fails, the stub takes over from that step
+    on, and the degraded-mode notes say so. A failed call still counts towards
+    `usage` when the provider charged for it."""
     try:
-        return _provider_step(client, fn, deadline), client
+        result, spent = _provider_step(client, fn, deadline)
+        usage.add(spent)
+        return result, client
     except LLMError as e:
-        notes.append(f"LLM provider {client.name} failed during {step} "
-                     f"({e}); fell back to the deterministic stub for {step}")
+        if e.usage:
+            usage.add(e.usage)
+        notes.append(f"LLM provider {client.name} failed during {step} ({e}); fell back to the "
+                     f"deterministic stub for {'triage and draft' if step == 'triage' else step}")
         stub = StubLLM()
-        return fn(stub), stub
+        return fn(stub)[0], stub
 
 
 def run_incident(alert: dict | None = None, *, client=None,
                  inject: bool = False, failure_point: str | None = None,
-                 extra_claims: list | None = None,
+                 extra_claims: list | None = None, incident: str = DEFAULT_INCIDENT,
                  deadline_seconds: float = DEFAULT_DEADLINE_SECONDS) -> dict:
+    """Investigate one alert. `incident` picks the telemetry to replay. It is not
+    part of the alert, so nothing the agents read says which one it is."""
     started = time.monotonic()
     if not math.isfinite(deadline_seconds) or deadline_seconds <= 0:
         raise ValueError("deadline_seconds must be positive and finite")
@@ -102,6 +110,9 @@ def run_incident(alert: dict | None = None, *, client=None,
     scope = alert.get("diagnostic_scope", "adaptive")
     if not isinstance(scope, str) or scope not in SCOPES:
         raise ValueError("unknown diagnostic scope")
+    if incident not in INCIDENTS:
+        raise ValueError(f"unknown incident; choose one of {', '.join(INCIDENTS)}")
+    incident_id = INCIDENTS[incident].id
     window = alert.get("window")
     if isinstance(window, list):
         window = tuple(window)
@@ -112,7 +123,7 @@ def run_incident(alert: dict | None = None, *, client=None,
     client = client or get_client()
     usage = Usage()
     notes: list[str] = []
-    telemetry = TelemetryService(inject=inject, failure_point=failure_point)
+    telemetry = TelemetryService(inject=inject, failure_point=failure_point, incident=incident)
     stages: list[dict] = []
 
     def record(stage: str, stage_started: float, **counts):
@@ -120,8 +131,8 @@ def run_incident(alert: dict | None = None, *, client=None,
                        "duration_ms": round((time.perf_counter() - stage_started) * 1000, 3), **counts})
 
     with TRACER.start_as_current_span("incident.run") as root:
-        root.set_attribute("incident.id", SCENARIO_ID)
-        root.set_attribute("scenario.id", SCENARIO_ID)
+        root.set_attribute("incident.id", incident_id)
+        root.set_attribute("scenario.id", incident_id)
         root.set_attribute("synthetic", True)
         root.set_attribute("diagnostic.scope", scope)
         trace_id = format(root.get_span_context().trace_id, "032x")
@@ -141,7 +152,7 @@ def run_incident(alert: dict | None = None, *, client=None,
             record("report", time.perf_counter(), shipped=0)
             note = "insufficient evidence for the named service"
             return {
-                "incident_id": SCENARIO_ID, "synthetic": True,
+                "incident_id": incident_id, "synthetic": True, "outcome": "insufficient_evidence",
                 "provider": client.name, "model": client.model,
                 "alert": alert,
                 "triage": {"severity": alert.get("severity", "SEV3"),
@@ -161,9 +172,8 @@ def run_incident(alert: dict | None = None, *, client=None,
 
         tick = time.perf_counter()
         with TRACER.start_as_current_span("agent.triage") as span:
-            (triage, u), client = _llm_step(
-                client, lambda c: agents.triage(c, alert), notes, "triage", deadline)
-            usage.add(u)
+            triage, client = _llm_step(
+                client, lambda c: agents.triage(c, alert), notes, "triage", deadline, usage)
             span.set_attribute("agent.name", "triage")
             span.set_attribute("llm.model", client.model)
 
@@ -201,10 +211,9 @@ def run_incident(alert: dict | None = None, *, client=None,
 
         tick = time.perf_counter()
         with TRACER.start_as_current_span("agent.draft") as span:
-            (claims, u), client = _llm_step(
-                client, lambda c: agents.draft(c, alert, tool_outputs),
-                notes, "draft", deadline)
-            usage.add(u)
+            claims, client = _llm_step(
+                client, lambda c: agents.draft(c, alert, triage, tool_outputs),
+                notes, "draft", deadline, usage)
             if extra_claims:
                 claims = [*claims, *extra_claims]
                 span.set_attribute("draft.injected_claims", len(extra_claims))
@@ -233,13 +242,15 @@ def run_incident(alert: dict | None = None, *, client=None,
         tick = time.perf_counter()
         with TRACER.start_as_current_span("agent.report") as span:
             timeline = agents.build_timeline(shipped)
-            pm = agents.postmortem(shipped)
+            outcome = agents.conclude(shipped, tool_outputs, service)
+            pm = agents.postmortem(shipped, outcome)
             span.set_attribute("report.claims_shipped", len(shipped))
+            root.set_attribute("report.outcome", outcome)
             root.set_attribute("report.claims_shipped", len(shipped))
         record("report", tick, shipped=len(shipped))
 
         return {
-            "incident_id": SCENARIO_ID, "synthetic": True,
+            "incident_id": incident_id, "synthetic": True, "outcome": outcome,
             "provider": client.name, "model": client.model,
             "alert": alert, "triage": triage,
             "timeline": timeline,

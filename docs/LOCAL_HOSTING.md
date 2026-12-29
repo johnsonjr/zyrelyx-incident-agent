@@ -28,8 +28,9 @@ python3 scripts/smoke_check.py             # exits 0 only if every check passes
 ```
 
 The smoke check covers `/health`, the workspace page, a stub run with its saved
-trace, and a run with three false claims that must all be rejected. If the Mac
-has no `python3`, use the container's:
+trace, a run with three false claims that must all be rejected, and one claim that
+must be rejected on INC-001 and ship on INC-002. If the Mac has no `python3`, use
+the container's:
 
 ```sh
 docker compose exec -T app python - < scripts/smoke_check.py
@@ -63,6 +64,8 @@ stored.
 
 ## Share it with judges, Jan 1–8
 
+The current public address is https://zyrelyx-demo.tailfd8ca3.ts.net.
+
 The app listens only on the Mac itself, so run the tunnel on the Mac too.
 Anyone with the link can use the workspace and read `/traces`. Everything there
 is synthetic, but judges should not type private text into it.
@@ -75,6 +78,9 @@ The address stays the same all week, on a free Tailscale account.
 tailscale funnel --bg 8080
 tailscale funnel status      # shows the https://<machine>.<tailnet>.ts.net address
 ```
+
+Renaming the machine changes the address. After a rename, run the first command
+again, then the smoke check against the new address.
 
 The first run may ask you to approve Funnel and HTTPS for your account. If the
 `tailscale` command is missing, turn on the command line tool in the Tailscale

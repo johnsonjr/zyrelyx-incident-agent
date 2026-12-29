@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import agents
+from .causes import RULES, SPLIT, number
 
 # Rejected before any telemetry was compared, so there is no observed value.
 UNCOMPARED = {"invalid_claim", "missing_citations", "malformed_citations", "duplicate_citation",
@@ -23,15 +24,11 @@ PLAIN_ENGLISH = {
     "invalid_facts": "The claim's facts are incomplete or not in a form that can be checked against telemetry.",
     "citation_mismatch": "The cited outputs are real, but they are not the ones that could prove this claim.",
     "unusable_evidence": "The cited output came back malformed, so it cannot support anything.",
-    "insufficient_evidence": "The cited output does not cover enough time to compare before and after.",
+    "insufficient_evidence": "The cited output does not hold enough readings to check this.",
     "unsupported_facts": "The cited output is real, but what it shows does not match the claim.",
     "unsupported_root_cause": "The cited output is real, but it does not show that this caused the incident.",
 }
-CAUSES = {
-    "tls_expiry": "TLS certificate expiry", "db_crash": "Database crash",
-    "traffic_surge": "Customer traffic surge",
-    "retry_storm_pool_saturation": "Retry storm saturating the DB pool",
-}
+CAUSES = {cause: rule.title for cause, rule in RULES.items()}
 
 
 @dataclass(frozen=True)
@@ -56,10 +53,7 @@ class Finding:
     rows: list[Row] = field(default_factory=list)
     records: list[Record] = field(default_factory=list)
     chart: Record | None = None  # the point to mark on its series
-
-
-def number(value) -> str:
-    return format(value, ",.4g") if abs(value) < 10_000 else format(value, ",.0f")
+    asks: str = "Claimed"  # heads the middle column: a cause has to show something, not equal it
 
 
 def _clock(ts: str) -> str:
@@ -79,7 +73,7 @@ def _line(cid: str, index: int, line: dict) -> Record:
 
 
 def _peak(cid: str, metric: str, points: list[dict]) -> Record | None:
-    later = [(i, p) for i, p in enumerate(points) if p["ts"][11:16] >= "02:08"]
+    later = [(i, p) for i, p in enumerate(points) if p["ts"][11:16] >= SPLIT]
     return _point(cid, metric, *max(later, key=lambda item: item[1]["value"])) if later else None
 
 
@@ -111,23 +105,35 @@ def _metric(facts: dict, cid: str, output: dict) -> Finding:
     values = agents._metric_values(points)
     peak = _peak(cid, metric, points)
     if values is None:
-        early = sum(p["ts"][11:16] < "02:08" for p in points)
+        early = sum(p["ts"][11:16] < SPLIT for p in points)
         return Finding([
-            Row("Start (average before 02:08)", number(facts["from"]), f"{early} samples", early > 0),
-            Row("Peak (from 02:08)", number(facts["to"]), f"{len(points) - early} samples",
+            Row(f"Start (average before {SPLIT})", number(facts["from"]), f"{early} samples", early > 0),
+            Row(f"Peak (from {SPLIT})", number(facts["to"]), f"{len(points) - early} samples",
                 len(points) > early)], [peak] if peak else [])
     baseline, top = values
     start_ok, peak_ok, direction_ok = agents.metric_agreement(facts, baseline, top)
-    rows = [Row("Start (average before 02:08)", number(facts["from"]), number(baseline), start_ok),
-            Row("Peak (from 02:08)", number(facts["to"]), f"{number(top)} at {peak.text[:5]}", peak_ok)]
+    rows = [Row(f"Start (average before {SPLIT})", number(facts["from"]), number(baseline), start_ok),
+            Row(f"Peak (from {SPLIT})", number(facts["to"]), f"{number(top)} at {peak.text[:5]}", peak_ok)]
     if not direction_ok:
         rows.append(Row("Direction", "rises" if facts["to"] > facts["from"] else "does not rise",
                         "rises" if top > baseline else "does not rise", False))
     records = [peak]
     if not start_ok:
         records = [_point(cid, metric, i, p) for i, p in enumerate(points)
-                   if p["ts"][11:16] < "02:08"] + records
+                   if p["ts"][11:16] < SPLIT] + records
     return Finding(rows, records, peak)
+
+
+def _within_limit(facts: dict, cid: str, output: dict) -> Finding:
+    metric, points = facts["metric"], output["series"].get(facts["metric"], [])
+    limit = agents.ALERT_LIMITS[metric]
+    if not points:
+        return Finding([Row("Highest reading", f"{number(limit)} or less", "no samples", False)])
+    index = max(range(len(points)), key=lambda i: points[i]["value"])
+    top = _point(cid, metric, index, points[index])
+    return Finding([Row("Highest reading", f"{number(limit)} or less",
+                        f"{number(points[index]['value'])} at {top.text[:5]}", points[index]["value"] <= limit)],
+                   [top], top)
 
 
 def _deploy(facts: dict, cid: str, events: list[dict]) -> Finding:
@@ -184,58 +190,14 @@ def _health(facts: dict, cid: str, samples: list[dict]) -> Finding:
 
 
 def _cause(facts: dict, cited: dict) -> Finding:
-    cause = facts["cause"]
-    claimed = CAUSES[cause]
-    if cause == "tls_expiry":
-        cid = "logs:payments-api"
-        found = [(i, e) for i, e in enumerate(cited[cid]) if "certificate" in e["msg"].lower()]
-        return Finding([Row("Root cause", claimed, "; ".join(e["msg"] for _, e in found)
-                            or "no certificate message in the cited logs", False)],
-                       [_line(cid, i, e) for i, e in found])
-    if cause == "db_crash":
-        cid = "metrics:pool"
-        points = cited[cid]["series"].get("db_cpu_pct", [])
-        values = [p["value"] for p in points]
-        observed = (f"database CPU stayed between {number(min(values))}% and {number(max(values))}% "
-                    f"across all {len(values)} samples" if values else "no database samples")
-        extremes = ([values.index(min(values)), values.index(max(values))] if values else [])
-        records = [_point(cid, "db_cpu_pct", i, points[i]) for i in extremes]
-        return Finding([Row("Root cause", claimed, observed, False)], records,
-                       records[-1] if records else None)
-    if cause == "traffic_surge":
-        cid = "metrics:http"
-        points = cited[cid]["series"].get("requests_per_min", [])
-        values, peak = agents._metric_values(points), _peak(cid, "requests_per_min", points)
-        observed = (f"requests averaged {number(values[0])}/min and peaked at {number(values[1])}/min"
-                    if values else "not enough samples to compare")
-        return Finding([Row("Root cause", claimed, observed, False)], [peak] if peak else [], peak)
-    return _retry_storm(cited)
-
-
-def _retry_storm(cited: dict) -> Finding:
-    deploys, settings, retry, full = agents.retry_storm_chain(cited)
-    steps = [
-        ("1. Deploy", "checkout-api v2.14.0 ships", deploys[0] if deploys else None,
-         "events:deploys", None),
-        ("2. Config", "backoff_ms=0 is logged", settings[0] if settings else None,
-         "logs:checkout-api", None),
-        ("3. Retries", "retries pass 1,000/min", retry, "metrics:clients", "retry_attempts_per_min"),
-        ("4. Pool", "pool reaches 40 of 40", full, "metrics:pool", "pool_active"),
-    ]
-    finding, previous = Finding(), ""
-    for label, claimed, ts, cid, series in steps:
-        in_order = ts is not None and (ts > previous if label == "4. Pool" else ts >= previous)
-        observed = "not in the cited output" if ts is None else f"at {_clock(ts)}"
-        finding.rows.append(Row(label, claimed, observed if in_order or ts is None
-                                else f"{observed}, out of order", in_order))
-        if ts is None:
-            continue
-        previous = ts
-        records = cited[cid]["series"][series] if series else cited[cid]
-        index = next(i for i, r in enumerate(records) if r["ts"] == ts and (
-            series or "backoff_ms=0" in r["msg"] or cid == "events:deploys"))
-        finding.records.append(_point(cid, series, index, records[index]) if series
-                               else _line(cid, index, records[index]))
+    finding = Finding(asks="Needed")
+    for check in RULES[facts["cause"]](cited).checks():
+        finding.rows.append(Row(check.label, check.needed, check.observed, check.ok))
+        for cid, series, index in check.spots:
+            records = cited[cid]["series"][series] if series else cited[cid]
+            record = _point(cid, series, index, records[index]) if series else _line(cid, index, records[index])
+            if record not in finding.records:
+                finding.records.append(record)
     return finding
 
 
@@ -251,7 +213,7 @@ def explain(claim: dict, outputs: dict) -> Finding:
         finding = _cause(facts, cited)
     else:
         cid, output = next(iter(cited.items()))
-        finding = {"metric_change": _metric, "deploy": _deploy, "config": _config,
+        finding = {"metric_change": _metric, "within_limit": _within_limit, "deploy": _deploy, "config": _config,
                    "log_pattern": _log_pattern, "health": _health}[kind](facts, cid, output)
     if code and all(row.match for row in finding.rows):
         finding.rows.append(Row("Verdict", "supported", claim["reason"], False))

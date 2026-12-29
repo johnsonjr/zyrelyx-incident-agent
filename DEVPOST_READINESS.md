@@ -8,25 +8,36 @@ See the [QA checkpoint](.qa/CHECKPOINT.md) for test evidence.
 
 ## Fields to fill or update
 
-1. **"Try it out" link:** the public tunnel address. Start the stack and tunnel
-   with [docs/LOCAL_HOSTING.md](docs/LOCAL_HOSTING.md), run
-   `python3 scripts/smoke_check.py https://YOUR-ADDRESS`, and open it from
-   another network before pasting. Replace the old Cloud Run address wherever the
-   draft has it, because that service no longer responds.
-2. **Video link:** `demo/demo-video.mp4` shows v1 on a live model. A new
-   recording should follow [DEMO_SCRIPT.md](DEMO_SCRIPT.md). If the v1 video is
-   kept, label it as v1.
+1. **"Try it out" link:** https://zyrelyx-demo.tailfd8ca3.ts.net. Run
+   `python3 scripts/smoke_check.py https://zyrelyx-demo.tailfd8ca3.ts.net` just
+   before submitting. Replace the old Cloud Run address wherever the draft has it,
+   because that service no longer responds. After merging anything, rebuild the
+   container on the Mac so the live site matches `main`.
+2. **Video link:** a new v2 recording, uploaded as Public or Unlisted.
+   `demo/demo-video.mp4` shows v1 and must not go in this field as the v2 demo.
+   Anything recorded before the Dec 29 upgrade shows old counts and labels.
 3. **Repo link:** https://github.com/johnsonjr/zyrelyx-incident-agent. Judges see
    `main` by default, so check it holds v2 before submitting.
 4. **Project story:** replace with the current [DEVPOST_STORY.md](DEVPOST_STORY.md).
+   Suggested elevator pitch: "An on-call copilot that can't approve its own claims.
+   A model drafts the incident report. Deterministic code ships only what the
+   evidence supports."
 5. **Built-with tags:** python, fastapi, opentelemetry, sqlite, docker,
-   anthropic-claude, openrouter. The last two were used for v1's live runs.
+   anthropic-claude, openrouter. The last two were used for the live runs, not by the demo.
 6. **Remaining form steps:** complete whatever the manage page still lists
    (media, additional info, team).
+
+## Needs a person, not a commit
+
+- **Eligibility.** Confirm the entry meets the event's participant rules before
+  submitting.
+- **GitHub "About" box.** Add a one-line description and the live link.
+- **Keep the Mac awake** and online through Jan 8, 2027. It is the only host.
 
 ## Already in the draft (check for old wording)
 
 - Title: "Verified Incident Response — verification-first copilot"
-- Elevator pitch and the first line of the story
+- Elevator pitch and the first line of the story. Neither should say "multi-agent":
+  two steps can use a model, and the rest is ordinary code
 - Disclosure line: it should give the Dec 1–31, 2026 window, credit
   THIRD_PARTY.md and name the Apache-2.0 license

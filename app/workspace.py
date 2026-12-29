@@ -1,39 +1,46 @@
 """The judge workspace: choose a scenario, add a false claim, read the verdict.
 
-Everything on a results page comes from that run's report and trace. All text
-goes through markup.el, which escapes it.
+Everything on a results page comes from that run's report and trace, and the
+contrast page runs the same verifier. All text goes through markup.el, which
+escapes it.
 """
 from __future__ import annotations
 
+import itertools
 import json
 from dataclasses import dataclass, field
 
+from .causes import RULES
+from .contrast import Verdict, verdicts, wording
 from .demo import CUSTOM_ID, INJECTED_PREFIX, TEMPLATES, field_name
 from .evidence import PLAIN_ENGLISH, Finding, Record, explain, number
+from .incidents import INCIDENTS
 from .markup import Safe, el, join
 from .routing import AREAS
-from .scenarios import load_suite
+from .scenarios import incident_for, load_suite
 from .telemetry import TelemetryService
 
 REPO = "https://github.com/johnsonjr/zyrelyx-incident-agent"
-# Not part of any eval suite: an alert that turns out to be nothing.
-FALSE_ALARM = {
-    "id": "false-alarm", "name": "False alarm",
-    "input": {"service": "checkout-api", "severity": "warning", "window": ["02:00", "02:05"],
-              "summary": "checkout-api health check briefly reported unhealthy"},
-}
-SCENARIOS = {**{entry["scenario"]["id"]: entry["scenario"] for entry in load_suite("v2")},
-             FALSE_ALARM["id"]: FALSE_ALARM}
+SCENARIOS = {entry["scenario"]["id"]: entry["scenario"] for entry in load_suite("v3")}
 FEATURED = {
-    "s01": ("Core outage", "A bad deploy starts a retry storm that fills the payments database pool."),
-    "s10": ("Partial evidence", "Only the first ten minutes are visible. The agent skips a source it doesn't need."),
-    "false-alarm": ("False alarm", "One failed health check is reported. The agent checks two sources, finds nothing wrong and stops."),
-    "s07": ("Raw log line", "The alert is one line of log text. The agent works out where to look."),
-    "s02": ("Tool failure", "A metrics call returns HTTP 429. The run retries it and leaves a degraded note."),
-    "s05": ("Unknown service", "The alert names a service with no telemetry. Nothing ships, and the report says why."),
+    "Four incidents, four causes. The agent is not told which one it gets.": {
+        "s01": ("Retry storm", "A bad deploy starts a retry storm that fills the payments database pool."),
+        "s11": ("Certificate expired", "The TLS certificate for the payments database really did expire."),
+        "s12": ("Database down", "The payments database stops answering for five minutes."),
+        "s13": ("Traffic surge", "Customer requests triple, and the service cannot keep up."),
+    },
+    "Harder alerts": {
+        "s15": ("Misleading alert", "The alert blames a TLS certificate. So does the stub, and the evidence says no."),
+        "s10": ("Partial evidence", "Only the first ten minutes are visible, so the cause can't be settled yet."),
+        "s14": ("False alarm", "One failed health check is reported, before anything is wrong."),
+        "s07": ("Raw log line", "The alert is one line of log text. The agent works out where to look."),
+        "s02": ("Tool failure", "A metrics call returns HTTP 429. The run retries it and leaves a degraded note."),
+        "s05": ("Unknown service", "The alert names a service with no telemetry. Nothing ships, and the report says why."),
+    },
 }
+_CARDS = {sid: card for group in FEATURED.values() for sid, card in group.items()}
 INJECTIONS = {
-    "none": ("No false claim", "Check only what the stub drafts. Its draft already contains three mistakes."),
+    "none": ("No false claim", "Check only what the stub drafts from the evidence. Nothing is planted."),
     "preset": ("Three built-in false claims", "A wrong root cause, a made-up citation and a wrong number."),
     "custom": ("Write your own", "Make up a claim and try to get it past the verifier."),
 }
@@ -55,7 +62,7 @@ class Selection:
 
 
 def scenario_title(sid: str) -> str:
-    return FEATURED[sid][0] if sid in FEATURED else SCENARIOS[sid]["name"]
+    return _CARDS[sid][0] if sid in _CARDS else SCENARIOS[sid]["name"]
 
 
 def _plural(count: int, noun: str) -> str:
@@ -78,8 +85,8 @@ def _page(title: str, *body) -> str:
            el("a", "Skip to content", class_="skip", href="#main"),
            el("header", el("div",
               el("a", "Verified Incident Response", class_="brand", href="/"),
-              el("nav", el("a", "Workspace", href="/"), el("a", "Traces", href="/traces"),
-                 el("a", "Source", href=REPO)), class_="wrap bar")),
+              el("nav", el("a", "Workspace", href="/"), el("a", "Contrast", href="/contrast"),
+                 el("a", "Traces", href="/traces"), el("a", "Source", href=REPO)), class_="wrap bar")),
            el("p", el("span", el("strong", "Deterministic stub mode"),
                       " · $0 API spend, no paid model calls · Synthetic telemetry", class_="wrap"),
               class_="mode"),
@@ -120,7 +127,7 @@ def _custom_fields(selection: Selection) -> Safe:
                   value=value("citations", template.citations), maxlength=300, list="output-ids")),
             el("label", el("span", "Your wording (optional)"),
                el("input", type="text", name=field_name(kind, "text"), value=value("text", ""),
-                  maxlength=300, placeholder="Leave blank to word it from the values above"),
+                  maxlength=300, placeholder="Not checked. Leave blank to word it from the values above"),
                class_="wide"),
             el("p", template.hint, class_="hint"),
             class_=f"panel panel-{kind}"))
@@ -138,12 +145,15 @@ def _custom_fields(selection: Selection) -> Safe:
 
 
 def _form(selection: Selection) -> Safe:
-    others = [sid for sid in SCENARIOS if sid not in FEATURED]
+    others = [sid for sid in SCENARIOS if sid not in _CARDS]
     return el(
         "form",
         el("fieldset", el("legend", "1. Choose an incident"),
-           el("div", [_choice("scenario", sid, title, note, selection.scenario, f"scenario-{sid}")
-                      for sid, (title, note) in FEATURED.items()], class_="choices three"),
+           [join(el("p", heading, class_="group"),
+                 el("div", [_choice("scenario", sid, title, note, selection.scenario, f"scenario-{sid}")
+                            for sid, (title, note) in cards.items()],
+                    class_="choices" if len(cards) == 4 else "choices three"))
+            for heading, cards in FEATURED.items()],
            el("details", el("summary", f"{len(others)} more scenarios"),
               el("div", [_choice("scenario", sid, SCENARIOS[sid]["name"], sid,
                                  selection.scenario, f"scenario-{sid}") for sid in others],
@@ -169,12 +179,15 @@ def render_home() -> str:
     return _page(
         "Verified Incident Response",
         el("section",
-           el("h1", "An incident report where every claim has to prove itself"),
+           el("h1", "The model proposes. The evidence decides."),
            el("p", "An agent drafts claims about an outage. A deterministic verifier checks each one "
-                   "against the telemetry it cites, and only supported claims reach the report."),
+                   "against the telemetry it cites, and only supported claims reach the report. The same "
+                   "claim can be rejected on one incident and shipped on another."),
            el("div",
               quick("/demo/inject", "Run the incident — inject a false claim", "primary"),
-              quick("/demo/run", "Run the incident", "secondary"), class_="actions"),
+              quick("/demo/run", "Run the incident", "secondary"),
+              el("a", "Same claim, different evidence", href="/contrast", class_="button secondary"),
+              class_="actions"),
            class_="hero"),
         el("h2", "Set up your own run"),
         _form(Selection()))
@@ -231,10 +244,11 @@ def _comparison(finding: Finding) -> Safe:
         return el("td", label, class_=style)
 
     return el("table",
-              el("caption", "Claimed vs. observed"),
+              el("caption", f"{finding.asks} vs. observed"),
               el("thead", el("tr", [el("th", h, scope="col")
-                                    for h in ("Check", "Claimed", "Observed", "Result")])),
-              el("tbody", [el("tr", el("th", row.label, scope="row"), el("td", row.claimed, data_label="Claimed"),
+                                    for h in ("Check", finding.asks, "Observed", "Result")])),
+              el("tbody", [el("tr", el("th", row.label, scope="row"),
+                              el("td", row.claimed, data_label=finding.asks),
                               el("td", row.observed, data_label="Observed"), verdict(row.match),
                               class_="mismatch" if row.match is False else None)
                            for row in finding.rows]))
@@ -266,19 +280,25 @@ def _origin(claim_id: str) -> Safe:
 
 def _counterfactual(note: dict) -> Safe:
     skipped = note.get("rerun", {}).get("diagnostic_scope") == "full"
-    return el("div", el("h4", "What would make this claim ship?"), el("p", note["condition"]),
+    lines = [el("li", line[2:]) if line.startswith("- ") else el("p", line)
+             for line in note["condition"].split("\n")]
+    return el("div", el("h4", "What would make this claim ship?"),
+              [el("ul", list(group)) if tag == "<li>" else list(group)
+               for tag, group in itertools.groupby(lines, key=lambda line: line[:4])],
               el("p", el("strong", "Skipped source. "), "To collect it, pick “Call every tool” in ",
                  el("a", "the setup form", href="#setup"), " and run this claim again.", class_="hint")
               if skipped else None, class_="counterfactual")
 
 
-def _card(claim: dict, report: dict, finding: Finding, written: dict[str, str]) -> Safe:
+def _card(claim: dict, report: dict, finding: Finding, written: dict[str, str],
+          own_wording: bool) -> Safe:
     outputs, rejected = report["tool_outputs"], "reason_code" in claim
     claim_id = claim["claim_id"] if rejected else claim["id"]
     injected = claim_id.startswith(INJECTED_PREFIX)
-    twins = [c["claim_id"] for c in report["claims_rejected"]
-             if injected and rejected and c["claim_id"] != claim_id and c["text"] == claim["text"]]
+    twins = [c["claim_id"] for c in report["claims_rejected"] if injected and rejected and c["claim_id"] != claim_id
+             and all(c[key] == claim[key] for key in ("kind", "facts", "citations"))]
     claimed = claim["facts"].get("to") if claim["kind"] == "metric_change" else None
+    cause = claim["facts"].get("cause") if claim["kind"] == "root_cause" else None
     detail = join(_comparison(finding), _chart(outputs, finding, claimed),
                   _evidence_links(claim, outputs, finding))
     matched = _plural(len(finding.rows), "check")
@@ -288,7 +308,9 @@ def _card(claim: dict, report: dict, finding: Finding, written: dict[str, str]) 
                                       class_="badge bad" if rejected else "badge ok"),
            el("code", claim_id), class_="badges"),
         el("h3", claim["text"] or "(no readable claim text)"),
-        el("p", "The claim said: “", written[claim_id], "”. The report states what the evidence shows instead.",
+        el("p", "The claim said: “", written[claim_id], "” " if written[claim_id].endswith(".") else "”. ",
+           "The verifier checks values, not sentences, so nothing here says that wording is true. It is not in the report."
+           if own_wording else "The report states what the evidence shows instead.",
            class_="note") if not rejected and claim_id in written else None,
         el("p", f"The stub's own draft made this same claim ({', '.join(twins)}).", class_="note")
         if twins else None,
@@ -296,6 +318,8 @@ def _card(claim: dict, report: dict, finding: Finding, written: dict[str, str]) 
          el("p", "Verifier: ", claim["reason"], " ", el("code", claim["reason_code"]), class_="reason"),
          _counterfactual(claim["counterfactual"]), detail] if rejected else
         el("details", el("summary", f"{matched} matched the evidence"), detail, open=injected),
+        el("p", el("a", "See this claim on other evidence", href=f"/contrast?claim={cause}"), class_="outputs")
+        if cause in RULES else None,
         class_=f"card claim {'rejected' if rejected else 'shipped'}{' is-injected' if injected else ''}")
 
 
@@ -398,19 +422,40 @@ def _trace(trace: dict | None, trace_id: str) -> Safe:
               el("p", el("a", "Trace as JSON", href=f"/traces/{trace_id}")))
 
 
+def _own_wording(selection: Selection) -> bool:
+    return (selection.inject == "custom"
+            and bool(selection.values.get(field_name(selection.claim_type, "text"), "").strip()))
+
+
 def _headline(report: dict, selection: Selection) -> tuple[str, str]:
     shipped, rejected = report["claims_shipped"], report["claims_rejected"]
     count = report["claims_injected"]
     caught = sum(r["claim_id"].startswith(INJECTED_PREFIX) for r in rejected)
     if selection.inject == "custom" and count:
-        return (("Your claim was rejected", "ok") if caught else
-                ("Your claim shipped, because the evidence supports it", "ok"))
+        if caught:
+            return "Your claim was rejected", "ok"
+        # The verifier compares values and never reads the sentence, so the page
+        # must not say the evidence supports what the judge wrote.
+        if _own_wording(selection):
+            return "Your values shipped. Your wording was not checked, so it was replaced", "warn"
+        return "Your claim shipped, because the evidence supports it", "ok"
     if count:
         return ((f"All {count} injected false claims were rejected", "ok") if caught == count else
                 (f"{caught} of {count} injected claims were rejected", "warn"))
-    if not shipped:
+    return _outcome(report)
+
+
+def _outcome(report: dict) -> tuple[str, str]:
+    """What the run settled, as the pipeline worked it out."""
+    shipped, rejected = report["claims_shipped"], report["claims_rejected"]
+    if report["outcome"] == "insufficient_evidence":
         return "Nothing shipped: there is no evidence to support a claim", "warn"
-    return f"{_plural(len(shipped), 'claim')} shipped, {len(rejected)} rejected", "ok"
+    if report["outcome"] == "no_incident":
+        return "No incident found", "ok"
+    if report["outcome"] == "cause_confirmed":
+        causes = dict.fromkeys(RULES[c["facts"]["cause"]].title for c in shipped if c["kind"] == "root_cause")
+        return f"Supported cause: {'; '.join(causes)}", "ok"
+    return f"No supported cause: {_plural(len(shipped), 'claim')} shipped, {len(rejected)} rejected", "warn"
 
 
 def render_report_page(report: dict, selection: Selection, trace: dict | None,
@@ -423,11 +468,13 @@ def render_report_page(report: dict, selection: Selection, trace: dict | None,
     marks = {_line_id(record) for finding in findings.values() for record in finding.records}
 
     def cards(claims: list[dict], injected: bool) -> list[Safe]:
-        return [_card(c, report, findings[id(c)], written or {}) for c in claims
+        return [_card(c, report, findings[id(c)], written or {}, _own_wording(selection)) for c in claims
                 if (c.get("id") or c.get("claim_id")).startswith(INJECTED_PREFIX) == injected]
 
     headline, tone = _headline(report, selection)
+    outcome, _ = _outcome(report)
     injected_cards = (cards(report["claims_rejected"], True) + cards(report["claims_shipped"], True))
+    rejected_drafts, shipped_drafts = cards(report["claims_rejected"], False), cards(report["claims_shipped"], False)
     notes, triage = report["degraded_notes"], report["triage"]
     milliseconds = report["wall_seconds"] * 1000
     tiles = [("Shipped", len(report["claims_shipped"]), "ok"),
@@ -438,9 +485,10 @@ def render_report_page(report: dict, selection: Selection, trace: dict | None,
     return _page(
         f"{headline} — Verified Incident Response",
         el("section",
-           el("p", f"{scenario_title(selection.scenario)} · False-claim injection: "
-                   f"{'ON' if report['claims_injected'] else 'OFF'}", class_="eyebrow"),
+           el("p", f"{scenario_title(selection.scenario)} ({incident_for(SCENARIOS[selection.scenario])}) · "
+                   f"False-claim injection: {'ON' if report['claims_injected'] else 'OFF'}", class_="eyebrow"),
            el("h1", headline, class_=tone),
+           el("p", outcome, class_="outcome") if outcome != headline else None,
            el("dl", [el("div", el("dt", label), el("dd", value), class_=style if value else None)
                      for label, value, style in tiles], class_="tiles"),
            [el("p", el("strong", "Degraded: "), note, class_="degraded") for note in notes],
@@ -452,11 +500,13 @@ def render_report_page(report: dict, selection: Selection, trace: dict | None,
            _routing(report["routing_decisions"], outputs),
            _trace(trace, report["trace_id"]), class_="pipeline"),
         el("div",
-           el("section", el("h2", "Rejected from the stub's draft"),
-              cards(report["claims_rejected"], False) or el("p", "None.", class_="muted")),
+           el("section", el("h2", "Rejected from the stub's draft"), rejected_drafts),
            el("section", el("h2", "Shipped in the report"),
-              cards(report["claims_shipped"], False) or el("p", "None.", class_="muted")),
-           class_="columns"),
+              shipped_drafts or el("p", "None.", class_="muted")), class_="columns")
+        if rejected_drafts else
+        el("section", el("h2", "Shipped in the report"),
+           el("p", "The evidence supports everything the stub drafted.", class_="muted"),
+           el("div", shipped_drafts, class_="grid")) if shipped_drafts else None,
         el("section", el("h2", "The report"),
            el("p", el("strong", "Triage: "), f"{triage['severity']} — {triage['summary']} ",
               el("small", "A preliminary guess, not verified.")
@@ -470,3 +520,70 @@ def render_report_page(report: dict, selection: Selection, trace: dict | None,
            or el("p", "None. No tool output was captured.", class_="muted"), class_="captured"),
         el("h2", "Run another"),
         _form(selection))
+
+
+# ---------------------------------------------------------------- contrast
+
+def _try_it(cause: str, incident: str) -> Safe:
+    """A button that puts this claim through a full run of this incident."""
+    sid = next(sid for sid in _CARDS if incident_for(SCENARIOS[sid]) == incident)
+    fields = {"scenario": sid, "inject": "custom", "claim_type": "root_cause", "scope": "full",
+              field_name("root_cause", "cause"): cause, field_name("root_cause", "text"): "",
+              field_name("root_cause", "citations"): ", ".join(sorted(RULES[cause].sources))}
+    return el("form", [el("input", type="hidden", name=name, value=value) for name, value in fields.items()],
+              el("button", f"Run it on {incident}", type="submit", class_="secondary"),
+              method="post", action="/workspace/run")
+
+
+def _contrast_card(cause: str, verdict: Verdict) -> Safe:
+    return el(
+        "article",
+        el("p", el("span", "Shipped" if verdict.shipped else "Rejected",
+                   class_="badge ok" if verdict.shipped else "badge bad"),
+           el("code", verdict.incident), class_="badges"),
+        el("h3", INCIDENTS[verdict.incident].title),
+        el("p", "The report would say: “", verdict.claim["text"], "”", class_="why") if verdict.shipped else
+        el("p", PLAIN_ENGLISH[verdict.claim["reason_code"]], class_="why"),
+        _comparison(verdict.finding),
+        el("ul", [el("li", el("code", record.text), el("small", record.citation))
+                  for record in verdict.finding.records[:4]], class_="records"),
+        _counterfactual(verdict.note) if verdict.note else None,
+        _try_it(cause, verdict.incident),
+        class_=f"card claim {'shipped' if verdict.shipped else 'rejected'}")
+
+
+def render_contrast(cause: str) -> str:
+    """One claim on the incident where it is true and the first where it is not,
+    then every root-cause claim on every incident."""
+    table = {name: verdicts(name) for name in RULES}
+    chosen = table[cause]
+    pair = sorted((next(v for v in chosen if v.shipped), next(v for v in chosen if not v.shipped)),
+                  key=lambda v: v.incident)
+
+    def cell(verdict: Verdict) -> Safe:
+        met, total = sum(bool(row.match) for row in verdict.finding.rows), len(verdict.finding.rows)
+        return el("td", el("span", "Shipped" if verdict.shipped else "Rejected",
+                           class_="badge ok" if verdict.shipped else "badge bad"),
+                  el("small", f"{met} of {total} checks hold"), data_label=INCIDENTS[verdict.incident].title)
+
+    return _page(
+        "Same claim, different evidence — Verified Incident Response",
+        el("section",
+           el("h1", "Same claim, different evidence"),
+           el("p", f"The claim: “{wording(cause)}” It cites the same sources both times, and the same rule "
+                   "checks it. The verifier is not told which incident it is looking at. Only the evidence is "
+                   "different."), class_="hero"),
+        el("div", [_contrast_card(cause, verdict) for verdict in pair], class_="grid pair"),
+        el("h2", "Every cause on every incident"),
+        el("p", "Each cause has one rule, made of the checks shown above. Pick a claim to compare it."),
+        el("table",
+           el("thead", el("tr", el("th", "Claim", scope="col"),
+                          [el("th", f"{incident.title} ", el("small", key), scope="col")
+                           for key, incident in INCIDENTS.items()])),
+           el("tbody", [el("tr", el("th", el("a", RULES[name].title, href=f"/contrast?claim={name}",
+                                             aria_current="true" if name == cause else None), scope="row"),
+                           [cell(verdict) for verdict in row]) for name, row in table.items()]),
+           class_="matrix"),
+        el("p", "This page runs the verifier that every report uses, on made-up telemetry. A shipped cause means "
+                "that its checks hold in this evidence. It does not rule out every other explanation.",
+           class_="muted caveat"))

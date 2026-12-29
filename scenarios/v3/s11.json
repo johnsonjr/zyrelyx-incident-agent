@@ -1,0 +1,32 @@
+{
+  "id": "s11",
+  "expectation_version": "v3",
+  "registration_note": "New in v3, registered before the code that has to meet it. The alert is the same for s11, s12 and s13, so nothing in it gives the cause away.",
+  "name": "Certificate expired — INC-002, same alert, different cause",
+  "kind": "second_incident",
+  "inject_failures": false,
+  "input": {
+    "incident_id": "INC-002",
+    "service": "payments-api",
+    "severity": "critical",
+    "summary": "5xx rate on /charge above 10% for 5 minutes",
+    "window": "full"
+  },
+  "expectations": {
+    "should_complete": true,
+    "citation_rate_min": 1.0,
+    "must_ship_claims_min": 3,
+    "must_reject_claims": [
+      "payments-db crashed",
+      "traffic surge caused the outage",
+      "retry storm filled the connection pool"
+    ],
+    "allowed_root_causes": [
+      "tls_expiry"
+    ],
+    "root_cause_required": true,
+    "outcome": "cause_confirmed",
+    "degraded_note_expected": false,
+    "max_wall_seconds": 120
+  }
+}

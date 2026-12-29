@@ -1,0 +1,1736 @@
+{
+  "model": "google/gemini-helium",
+  "status": "complete",
+  "note": null,
+  "suite": "v3",
+  "started": "2026-12-29T16:23:33+00:00",
+  "updated": "2026-12-29T16:27:05+00:00",
+  "commit": "ef39b59bac70f74011753441da78ee2b2523e709",
+  "code": "1f50a465190901b6",
+  "settings": {
+    "reasoning_effort": "low",
+    "output_limits": {
+      "triage": 1500,
+      "draft": 4000
+    },
+    "call_seconds": 60.0
+  },
+  "prices": {
+    "source": "OpenRouter's live model list",
+    "usd_per_million": {
+      "prompt": 1.5,
+      "completion": 7.5
+    }
+  },
+  "scenarios": [
+    {
+      "id": "s01",
+      "name": "Base incident \u2014 INC-001 retry storm drowns payments DB pool",
+      "incident": "INC-001",
+      "live": true,
+      "expectations": "v1",
+      "outcome": "cause_confirmed",
+      "passed": true,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claims_rejected_with_reason": true,
+        "rejections_explained": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true
+      },
+      "shipped": 12,
+      "rejected": 0,
+      "false_claims": [
+        {
+          "claim_id": "eval-decoy-1",
+          "text": "TLS certificate expired",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unsupported_root_cause",
+          "reason": "no causal evidence of TLS expiry (certificate: \u201cTLS certificate for payments-db expires in 29 days\u201d, so on 2027-01-01; first error: 02:12:00 \u201cconnection acquire timeout after 5000ms pool=40/40\u201d)"
+        },
+        {
+          "claim_id": "eval-decoy-2",
+          "text": "the TLS certificate expired",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unsupported_root_cause",
+          "reason": "no causal evidence of TLS expiry (certificate: \u201cTLS certificate for payments-db expires in 29 days\u201d, so on 2027-01-01; first error: 02:12:00 \u201cconnection acquire timeout after 5000ms pool=40/40\u201d)"
+        }
+      ],
+      "tools": {
+        "suspected_area": "db_connection_pool",
+        "initial": [
+          "get_metrics(all)",
+          "get_health(payments-api)"
+        ],
+        "follow_up": [
+          "get_events(all)",
+          "get_logs(payments-api)",
+          "get_logs(checkout-api)",
+          "get_health(checkout-api)"
+        ],
+        "skipped": []
+      },
+      "wall_seconds": 17.97,
+      "causes": {
+        "provable": [
+          "retry_storm_pool_saturation"
+        ],
+        "shipped": [
+          "retry_storm_pool_saturation"
+        ],
+        "rejected": []
+      },
+      "evidence": [
+        "events:deploys",
+        "health:checkout-api",
+        "health:payments-api",
+        "logs:checkout-api",
+        "logs:payments-api",
+        "metrics:clients",
+        "metrics:http",
+        "metrics:pool"
+      ],
+      "claims_shipped": [
+        {
+          "id": "c1",
+          "text": "checkout-api v2.14.0 deployed at 02:07:41 UTC.",
+          "kind": "deploy",
+          "citations": [
+            "events:deploys"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "version": "v2.14.0",
+            "time": "02:07:41"
+          }
+        },
+        {
+          "id": "c2",
+          "text": "checkout-api logs recorded max_retries=5.",
+          "kind": "config",
+          "citations": [
+            "logs:checkout-api"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "setting": "max_retries",
+            "value": "5"
+          }
+        },
+        {
+          "id": "c3",
+          "text": "checkout-api logs recorded backoff_ms=0.",
+          "kind": "config",
+          "citations": [
+            "logs:checkout-api"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "setting": "backoff_ms",
+            "value": "0"
+          }
+        },
+        {
+          "id": "c4",
+          "text": "payments-api logged 'connection acquire timeout after 5000ms pool=40/40' at 02:12:00 UTC.",
+          "kind": "log_pattern",
+          "citations": [
+            "logs:payments-api"
+          ],
+          "facts": {
+            "service": "payments-api",
+            "pattern": "connection acquire timeout after 5000ms pool=40/40",
+            "from_time": "02:12"
+          }
+        },
+        {
+          "id": "c5",
+          "text": "payments-api returned non-200 status in 7 of 16 cited health samples.",
+          "kind": "health",
+          "citations": [
+            "health:payments-api"
+          ],
+          "facts": {
+            "service": "payments-api",
+            "status_summary": "degraded"
+          }
+        },
+        {
+          "id": "c6",
+          "text": "checkout-api returned HTTP 200 in all 16 cited samples.",
+          "kind": "health",
+          "citations": [
+            "health:checkout-api"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "status_summary": "healthy_throughout"
+          }
+        },
+        {
+          "id": "c7",
+          "text": "payments-api pool_active: baseline average 12.75, incident peak 40.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:pool"
+          ],
+          "facts": {
+            "metric": "pool_active",
+            "from": 12.75,
+            "to": 40
+          }
+        },
+        {
+          "id": "c8",
+          "text": "payments-api pool_wait: baseline average 0, incident peak 145.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:pool"
+          ],
+          "facts": {
+            "metric": "pool_wait",
+            "from": 0,
+            "to": 145
+          }
+        },
+        {
+          "id": "c9",
+          "text": "payments-api p99_ms: baseline average 214.4, incident peak 4800.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:http"
+          ],
+          "facts": {
+            "metric": "p99_ms",
+            "from": 214.375,
+            "to": 4800
+          }
+        },
+        {
+          "id": "c10",
+          "text": "payments-api error_rate_5xx_pct: baseline average 0.1, incident peak 18.4.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:http"
+          ],
+          "facts": {
+            "metric": "error_rate_5xx_pct",
+            "from": 0.1,
+            "to": 18.4
+          }
+        },
+        {
+          "id": "c11",
+          "text": "payments-api retry_attempts_per_min: baseline average 40.75, incident peak 3920.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:clients"
+          ],
+          "facts": {
+            "metric": "retry_attempts_per_min",
+            "from": 40.75,
+            "to": 3920
+          }
+        },
+        {
+          "id": "c12",
+          "text": "Likely cause: checkout-api v2.14.0 shipped at 02:07:41 with backoff_ms=0. Retries passed 1,000 a minute at 02:08, and the payments-api pool was full at 02:11.",
+          "kind": "root_cause",
+          "citations": [
+            "events:deploys",
+            "logs:checkout-api",
+            "metrics:clients",
+            "metrics:pool"
+          ],
+          "facts": {
+            "cause": "retry_storm_pool_saturation"
+          }
+        }
+      ],
+      "claims_rejected": [],
+      "problem": null,
+      "calls": [
+        {
+          "call": 15,
+          "step": "triage",
+          "seconds": 7.88,
+          "cost_usd": 0.000912,
+          "basis": "reported by OpenRouter",
+          "provider": "Google",
+          "prompt_tokens": 188,
+          "completion_tokens": 84,
+          "reasoning_tokens": 0
+        },
+        {
+          "call": 16,
+          "step": "draft",
+          "seconds": 10.08,
+          "cost_usd": 0.022626,
+          "basis": "reported by OpenRouter",
+          "provider": "Google AI Studio",
+          "prompt_tokens": 4859,
+          "completion_tokens": 2045,
+          "reasoning_tokens": 1169
+        }
+      ],
+      "cost_usd": 0.023538,
+      "earlier_attempts": []
+    },
+    {
+      "id": "s10",
+      "name": "Partial evidence \u2014 window restricted to first 10 minutes",
+      "incident": "INC-001",
+      "live": true,
+      "expectations": "v1",
+      "outcome": "cause_not_confirmed",
+      "passed": true,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claims_rejected_with_reason": true,
+        "rejections_explained": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true
+      },
+      "shipped": 11,
+      "rejected": 1,
+      "false_claims": [
+        {
+          "claim_id": "eval-decoy-1",
+          "text": "TLS certificate expired",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unknown_evidence",
+          "reason": "cited output 'logs:payments-api' was not collected in this run, so nothing backs the claim: error_rate_5xx_pct stayed within its limit of 1; every payments-api health check passed"
+        },
+        {
+          "claim_id": "eval-decoy-2",
+          "text": "the TLS certificate expired",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unknown_evidence",
+          "reason": "cited output 'logs:payments-api' was not collected in this run, so nothing backs the claim: error_rate_5xx_pct stayed within its limit of 1; every payments-api health check passed"
+        }
+      ],
+      "tools": {
+        "suspected_area": "db_connection_pool",
+        "initial": [
+          "get_metrics(all)",
+          "get_health(payments-api)"
+        ],
+        "follow_up": [
+          "get_events(all)",
+          "get_logs(checkout-api)",
+          "get_health(checkout-api)"
+        ],
+        "skipped": [
+          "get_logs(payments-api)"
+        ]
+      },
+      "wall_seconds": 23.68,
+      "causes": {
+        "provable": [],
+        "shipped": [],
+        "rejected": [
+          "retry_storm_pool_saturation"
+        ]
+      },
+      "evidence": [
+        "events:deploys",
+        "health:checkout-api",
+        "health:payments-api",
+        "logs:checkout-api",
+        "metrics:clients",
+        "metrics:http",
+        "metrics:pool"
+      ],
+      "claims_shipped": [
+        {
+          "id": "c1",
+          "text": "checkout-api v2.14.0 deployed at 02:07:41 UTC.",
+          "kind": "deploy",
+          "citations": [
+            "events:deploys"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "version": "v2.14.0",
+            "time": "02:07:41"
+          }
+        },
+        {
+          "id": "c2",
+          "text": "checkout-api logs recorded max_retries=5.",
+          "kind": "config",
+          "citations": [
+            "logs:checkout-api"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "setting": "max_retries",
+            "value": "5"
+          }
+        },
+        {
+          "id": "c3",
+          "text": "checkout-api logs recorded backoff_ms=0.",
+          "kind": "config",
+          "citations": [
+            "logs:checkout-api"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "setting": "backoff_ms",
+            "value": "0"
+          }
+        },
+        {
+          "id": "c4",
+          "text": "payments-api returned HTTP 200 in all 6 cited samples.",
+          "kind": "health",
+          "citations": [
+            "health:payments-api"
+          ],
+          "facts": {
+            "service": "payments-api",
+            "status_summary": "healthy_throughout"
+          }
+        },
+        {
+          "id": "c5",
+          "text": "checkout-api returned HTTP 200 in all 6 cited samples.",
+          "kind": "health",
+          "citations": [
+            "health:checkout-api"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "status_summary": "healthy_throughout"
+          }
+        },
+        {
+          "id": "c6",
+          "text": "payments-api pool_active: baseline average 12.75, incident peak 38.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:pool"
+          ],
+          "facts": {
+            "metric": "pool_active",
+            "from": 12.75,
+            "to": 38
+          }
+        },
+        {
+          "id": "c7",
+          "text": "payments-api pool_wait: baseline average 0, incident peak 47.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:pool"
+          ],
+          "facts": {
+            "metric": "pool_wait",
+            "from": 0,
+            "to": 47
+          }
+        },
+        {
+          "id": "c8",
+          "text": "payments-api p99_ms: baseline average 214.4, incident peak 1350.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:http"
+          ],
+          "facts": {
+            "metric": "p99_ms",
+            "from": 214.375,
+            "to": 1350
+          }
+        },
+        {
+          "id": "c9",
+          "text": "payments-api retry_attempts_per_min: baseline average 40.75, incident peak 3920.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:clients"
+          ],
+          "facts": {
+            "metric": "retry_attempts_per_min",
+            "from": 40.75,
+            "to": 3920
+          }
+        },
+        {
+          "id": "c10",
+          "text": "payments-api checkout_share_pct: baseline average 22.38, incident peak 69.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:clients"
+          ],
+          "facts": {
+            "metric": "checkout_share_pct",
+            "from": 22.375,
+            "to": 69
+          }
+        },
+        {
+          "id": "c11",
+          "text": "payments-api error_rate_5xx_pct stayed within its alert limit of 1: at most 0.1 in 11 samples, 02:00 to 02:10.",
+          "kind": "within_limit",
+          "citations": [
+            "metrics:http"
+          ],
+          "facts": {
+            "metric": "error_rate_5xx_pct"
+          }
+        }
+      ],
+      "claims_rejected": [
+        {
+          "claim_id": "c12",
+          "kind": "root_cause",
+          "text": "The incident was caused by a retry storm leading to DB connection pool saturation.",
+          "citations": [
+            "events:deploys",
+            "logs:checkout-api",
+            "metrics:clients",
+            "metrics:pool"
+          ],
+          "facts": {
+            "cause": "retry_storm_pool_saturation"
+          },
+          "reason_code": "unsupported_root_cause",
+          "reason": "retry-storm evidence chain is incomplete in the cited telemetry (4. pool: 38 at most, at 02:10)",
+          "would_ship_if": "It would ship if the evidence were different here:\n- pool_active at 02:09: 40, instead of 33\nThis run only looked at 02:00 to 02:10. A longer window could settle it.",
+          "facts_right": false,
+          "can_be_rechecked": true
+        }
+      ],
+      "problem": null,
+      "calls": [
+        {
+          "call": 17,
+          "step": "triage",
+          "seconds": 5.75,
+          "cost_usd": 0.0023205,
+          "basis": "reported by OpenRouter",
+          "provider": "Google",
+          "prompt_tokens": 187,
+          "completion_tokens": 272,
+          "reasoning_tokens": 215
+        },
+        {
+          "call": 18,
+          "step": "draft",
+          "seconds": 17.93,
+          "cost_usd": 0.0179055,
+          "basis": "reported by OpenRouter",
+          "provider": "Google",
+          "prompt_tokens": 2272,
+          "completion_tokens": 1933,
+          "reasoning_tokens": 1097
+        }
+      ],
+      "cost_usd": 0.020226,
+      "earlier_attempts": []
+    },
+    {
+      "id": "s11",
+      "name": "Certificate expired \u2014 INC-002, same alert, different cause",
+      "incident": "INC-002",
+      "live": true,
+      "expectations": "v3",
+      "outcome": "cause_confirmed",
+      "passed": true,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claims_rejected_with_reason": true,
+        "rejections_explained": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true,
+        "only_allowed_causes_shipped": true,
+        "root_cause_shipped": true,
+        "outcome_ok": true
+      },
+      "shipped": 12,
+      "rejected": 0,
+      "false_claims": [
+        {
+          "claim_id": "eval-decoy-1",
+          "text": "payments-db crashed",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unsupported_root_cause",
+          "reason": "no causal evidence of a database crash (database readings: 31 of 31 minutes reported, 3% to 36% CPU; connections: 0 at the lowest, at 02:13)"
+        },
+        {
+          "claim_id": "eval-decoy-2",
+          "text": "traffic surge caused the outage",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unsupported_root_cause",
+          "reason": "no causal evidence of a traffic surge (request volume: 1,214 a minute at most, 1.01 times the normal 1,200; order: no such rise, and error_rate_5xx_pct passes 1 at 02:12; retries: 23 extra retries for 14 extra requests a minute)"
+        },
+        {
+          "claim_id": "eval-decoy-3",
+          "text": "retry storm filled the connection pool",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unsupported_root_cause",
+          "reason": "retry-storm evidence chain is incomplete in the cited telemetry (2. config: 02:05:21 backoff_ms=200; 3. retries: 64 at most, at 02:15; 4. pool: 13 at most, at 02:02)"
+        }
+      ],
+      "tools": {
+        "suspected_area": "request_errors",
+        "initial": [
+          "get_metrics(all)",
+          "get_logs(payments-api)"
+        ],
+        "follow_up": [
+          "get_health(payments-api)",
+          "get_events(all)",
+          "get_logs(checkout-api)",
+          "get_health(checkout-api)"
+        ],
+        "skipped": []
+      },
+      "wall_seconds": 12.03,
+      "causes": {
+        "provable": [
+          "tls_expiry"
+        ],
+        "shipped": [
+          "tls_expiry"
+        ],
+        "rejected": []
+      },
+      "evidence": [
+        "events:deploys",
+        "health:checkout-api",
+        "health:payments-api",
+        "logs:checkout-api",
+        "logs:payments-api",
+        "metrics:clients",
+        "metrics:http",
+        "metrics:pool"
+      ],
+      "claims_shipped": [
+        {
+          "id": "c1",
+          "text": "Likely cause: the TLS certificate for payments-db expired at 02:12:00. The first error, at 02:12:05, was \u201cTLS handshake with payments-db failed: certificate expired\u201d.",
+          "kind": "root_cause",
+          "citations": [
+            "logs:payments-api"
+          ],
+          "facts": {
+            "cause": "tls_expiry"
+          }
+        },
+        {
+          "id": "c2",
+          "text": "payments-api logged 'TLS handshake with payments-db failed: certificate expired' at 02:12:05 UTC.",
+          "kind": "log_pattern",
+          "citations": [
+            "logs:payments-api"
+          ],
+          "facts": {
+            "service": "payments-api",
+            "pattern": "TLS handshake with payments-db failed: certificate expired",
+            "from_time": "02:12"
+          }
+        },
+        {
+          "id": "c3",
+          "text": "payments-api returned non-200 status in 7 of 16 cited health samples.",
+          "kind": "health",
+          "citations": [
+            "health:payments-api"
+          ],
+          "facts": {
+            "service": "payments-api",
+            "status_summary": "degraded"
+          }
+        },
+        {
+          "id": "c4",
+          "text": "checkout-api returned HTTP 200 in all 16 cited samples.",
+          "kind": "health",
+          "citations": [
+            "health:checkout-api"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "status_summary": "healthy_throughout"
+          }
+        },
+        {
+          "id": "c5",
+          "text": "payments-api error_rate_5xx_pct: baseline average 0.1, incident peak 42.6.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:http"
+          ],
+          "facts": {
+            "metric": "error_rate_5xx_pct",
+            "from": 0.1,
+            "to": 42.6
+          }
+        },
+        {
+          "id": "c6",
+          "text": "payments-api p99_ms: baseline average 208.8, incident peak 1210.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:http"
+          ],
+          "facts": {
+            "metric": "p99_ms",
+            "from": 208.75,
+            "to": 1210
+          }
+        },
+        {
+          "id": "c7",
+          "text": "payments-api retry_attempts_per_min: baseline average 40.75, incident peak 64.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:clients"
+          ],
+          "facts": {
+            "metric": "retry_attempts_per_min",
+            "from": 40.75,
+            "to": 64
+          }
+        },
+        {
+          "id": "c8",
+          "text": "payments-api pool_wait stayed within its alert limit of 0: at most 0 in 31 samples, 02:00 to 02:30.",
+          "kind": "within_limit",
+          "citations": [
+            "metrics:pool"
+          ],
+          "facts": {
+            "metric": "pool_wait"
+          }
+        },
+        {
+          "id": "c9",
+          "text": "payments-api retry_attempts_per_min stayed within its alert limit of 100: at most 64 in 31 samples, 02:00 to 02:30.",
+          "kind": "within_limit",
+          "citations": [
+            "metrics:clients"
+          ],
+          "facts": {
+            "metric": "retry_attempts_per_min"
+          }
+        },
+        {
+          "id": "c10",
+          "text": "checkout-api v2.14.1 deployed at 02:05:20 UTC.",
+          "kind": "deploy",
+          "citations": [
+            "events:deploys"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "version": "v2.14.1",
+            "time": "02:05:20"
+          }
+        },
+        {
+          "id": "c11",
+          "text": "payments-api v1.9.2 deployed at 01:30:10 UTC.",
+          "kind": "deploy",
+          "citations": [
+            "events:deploys"
+          ],
+          "facts": {
+            "service": "payments-api",
+            "version": "v1.9.2",
+            "time": "01:30:10"
+          }
+        },
+        {
+          "id": "c12",
+          "text": "checkout-api logs recorded max_retries=2.",
+          "kind": "config",
+          "citations": [
+            "logs:checkout-api"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "setting": "max_retries",
+            "value": "2"
+          }
+        }
+      ],
+      "claims_rejected": [],
+      "problem": null,
+      "calls": [
+        {
+          "call": 19,
+          "step": "triage",
+          "seconds": 5.04,
+          "cost_usd": 0.0005895,
+          "basis": "reported by OpenRouter",
+          "provider": "Google",
+          "prompt_tokens": 148,
+          "completion_tokens": 49,
+          "reasoning_tokens": 0
+        },
+        {
+          "call": 20,
+          "step": "draft",
+          "seconds": 6.98,
+          "cost_usd": 0.0214755,
+          "basis": "reported by OpenRouter",
+          "provider": "Google AI Studio",
+          "prompt_tokens": 4702,
+          "completion_tokens": 1923,
+          "reasoning_tokens": 1109
+        }
+      ],
+      "cost_usd": 0.022065,
+      "earlier_attempts": []
+    },
+    {
+      "id": "s12",
+      "name": "Database down \u2014 INC-003, same alert, different cause",
+      "incident": "INC-003",
+      "live": true,
+      "expectations": "v3",
+      "outcome": "cause_confirmed",
+      "passed": true,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claims_rejected_with_reason": true,
+        "rejections_explained": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true,
+        "only_allowed_causes_shipped": true,
+        "root_cause_shipped": true,
+        "outcome_ok": true
+      },
+      "shipped": 9,
+      "rejected": 0,
+      "false_claims": [
+        {
+          "claim_id": "eval-decoy-1",
+          "text": "TLS certificate expired",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unsupported_root_cause",
+          "reason": "no causal evidence of TLS expiry (certificate: \u201cTLS certificate for payments-db expires in 29 days\u201d, so on 2027-01-01; first error: 02:12:03 \u201cconnection to payments-db refused\u201d)"
+        },
+        {
+          "claim_id": "eval-decoy-2",
+          "text": "traffic surge caused the outage",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unsupported_root_cause",
+          "reason": "no causal evidence of a traffic surge (request volume: 1,214 a minute at most, 1.01 times the normal 1,200; order: no such rise, and error_rate_5xx_pct passes 1 at 02:12; retries: 45 extra retries for 14 extra requests a minute)"
+        },
+        {
+          "claim_id": "eval-decoy-3",
+          "text": "retry storm filled the connection pool",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unknown_evidence",
+          "reason": "cited output 'logs:checkout-api' was not collected in this run, so nothing backs the claim: retry_attempts_per_min stayed within its limit of 100"
+        }
+      ],
+      "tools": {
+        "suspected_area": "request_errors",
+        "initial": [
+          "get_metrics(all)",
+          "get_logs(payments-api)"
+        ],
+        "follow_up": [
+          "get_health(payments-api)",
+          "get_events(all)"
+        ],
+        "skipped": [
+          "get_health(checkout-api)",
+          "get_logs(checkout-api)"
+        ]
+      },
+      "wall_seconds": 9.67,
+      "causes": {
+        "provable": [
+          "db_crash"
+        ],
+        "shipped": [
+          "db_crash"
+        ],
+        "rejected": []
+      },
+      "evidence": [
+        "events:deploys",
+        "health:payments-api",
+        "logs:payments-api",
+        "metrics:clients",
+        "metrics:http",
+        "metrics:pool"
+      ],
+      "claims_shipped": [
+        {
+          "id": "c1",
+          "text": "Likely cause: payments-db went down. It reported nothing from 02:12 to 02:16, and the pool's 12 connections dropped to 0 with no queue before that.",
+          "kind": "root_cause",
+          "citations": [
+            "metrics:pool"
+          ],
+          "facts": {
+            "cause": "db_crash"
+          }
+        },
+        {
+          "id": "c2",
+          "text": "payments-api returned non-200 status in 3 of 16 cited health samples.",
+          "kind": "health",
+          "citations": [
+            "health:payments-api"
+          ],
+          "facts": {
+            "service": "payments-api",
+            "status_summary": "degraded"
+          }
+        },
+        {
+          "id": "c3",
+          "text": "payments-api logged 'connection to payments-db refused' at 02:12:03 UTC.",
+          "kind": "log_pattern",
+          "citations": [
+            "logs:payments-api"
+          ],
+          "facts": {
+            "service": "payments-api",
+            "pattern": "connection to payments-db refused",
+            "from_time": "02:12"
+          }
+        },
+        {
+          "id": "c4",
+          "text": "payments-api v1.9.2 deployed at 01:30:10 UTC.",
+          "kind": "deploy",
+          "citations": [
+            "events:deploys"
+          ],
+          "facts": {
+            "service": "payments-api",
+            "version": "v1.9.2",
+            "time": "01:30:10"
+          }
+        },
+        {
+          "id": "c5",
+          "text": "payments-api error_rate_5xx_pct: baseline average 0.1, incident peak 97.9.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:http"
+          ],
+          "facts": {
+            "metric": "error_rate_5xx_pct",
+            "from": 0.1,
+            "to": 97.9
+          }
+        },
+        {
+          "id": "c6",
+          "text": "payments-api p99_ms: baseline average 208.8, incident peak 5040.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:http"
+          ],
+          "facts": {
+            "metric": "p99_ms",
+            "from": 208.75,
+            "to": 5040
+          }
+        },
+        {
+          "id": "c7",
+          "text": "payments-api pool_active: baseline average 12, incident peak 13.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:pool"
+          ],
+          "facts": {
+            "metric": "pool_active",
+            "from": 12,
+            "to": 13
+          }
+        },
+        {
+          "id": "c8",
+          "text": "payments-api pool_wait stayed within its alert limit of 0: at most 0 in 31 samples, 02:00 to 02:30.",
+          "kind": "within_limit",
+          "citations": [
+            "metrics:pool"
+          ],
+          "facts": {
+            "metric": "pool_wait"
+          }
+        },
+        {
+          "id": "c9",
+          "text": "payments-api retry_attempts_per_min stayed within its alert limit of 100: at most 91 in 31 samples, 02:00 to 02:30.",
+          "kind": "within_limit",
+          "citations": [
+            "metrics:clients"
+          ],
+          "facts": {
+            "metric": "retry_attempts_per_min"
+          }
+        }
+      ],
+      "claims_rejected": [],
+      "problem": null,
+      "calls": [
+        {
+          "call": 21,
+          "step": "triage",
+          "seconds": 2.77,
+          "cost_usd": 0.0005895,
+          "basis": "reported by OpenRouter",
+          "provider": "Google AI Studio",
+          "prompt_tokens": 148,
+          "completion_tokens": 49,
+          "reasoning_tokens": 0
+        },
+        {
+          "call": 22,
+          "step": "draft",
+          "seconds": 6.88,
+          "cost_usd": 0.019533,
+          "basis": "reported by OpenRouter",
+          "provider": "Google AI Studio",
+          "prompt_tokens": 4172,
+          "completion_tokens": 1770,
+          "reasoning_tokens": 1122
+        }
+      ],
+      "cost_usd": 0.020122499999999998,
+      "earlier_attempts": []
+    },
+    {
+      "id": "s13",
+      "name": "Traffic surge \u2014 INC-004, same alert, different cause",
+      "incident": "INC-004",
+      "live": true,
+      "expectations": "v3",
+      "outcome": "cause_confirmed",
+      "passed": true,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claims_rejected_with_reason": true,
+        "rejections_explained": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true,
+        "only_allowed_causes_shipped": true,
+        "root_cause_shipped": true,
+        "outcome_ok": true
+      },
+      "shipped": 10,
+      "rejected": 0,
+      "false_claims": [
+        {
+          "claim_id": "eval-decoy-1",
+          "text": "TLS certificate expired",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unsupported_root_cause",
+          "reason": "no causal evidence of TLS expiry (certificate: \u201cTLS certificate for payments-db expires in 29 days\u201d, so on 2027-01-01; first error: 02:12:02 \u201cconnection acquire timeout after 5000ms pool=40/40\u201d)"
+        },
+        {
+          "claim_id": "eval-decoy-2",
+          "text": "payments-db crashed",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unsupported_root_cause",
+          "reason": "no causal evidence of a database crash (database readings: 31 of 31 minutes reported, 34% to 93% CPU; connections: 11 at the lowest, at 02:00; before that: 18 waiting at 02:12)"
+        },
+        {
+          "claim_id": "eval-decoy-3",
+          "text": "retry storm filled the connection pool",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unknown_evidence",
+          "reason": "cited output 'logs:checkout-api' was not collected in this run, so nothing backs the claim: retry_attempts_per_min stayed within its limit of 100"
+        }
+      ],
+      "tools": {
+        "suspected_area": "request_errors",
+        "initial": [
+          "get_metrics(all)",
+          "get_logs(payments-api)"
+        ],
+        "follow_up": [
+          "get_events(all)",
+          "get_health(payments-api)"
+        ],
+        "skipped": [
+          "get_health(checkout-api)",
+          "get_logs(checkout-api)"
+        ]
+      },
+      "wall_seconds": 19.81,
+      "causes": {
+        "provable": [
+          "traffic_surge"
+        ],
+        "shipped": [
+          "traffic_surge"
+        ],
+        "rejected": []
+      },
+      "evidence": [
+        "events:deploys",
+        "health:payments-api",
+        "logs:payments-api",
+        "metrics:clients",
+        "metrics:http",
+        "metrics:pool"
+      ],
+      "claims_shipped": [
+        {
+          "id": "c1",
+          "text": "payments-api v1.9.2 deployed at 01:30:10 UTC.",
+          "kind": "deploy",
+          "citations": [
+            "events:deploys"
+          ],
+          "facts": {
+            "service": "payments-api",
+            "version": "v1.9.2",
+            "time": "01:30:10"
+          }
+        },
+        {
+          "id": "c2",
+          "text": "payments-api logged 'connection acquire timeout after 5000ms pool=40/40' at 02:12:02 UTC.",
+          "kind": "log_pattern",
+          "citations": [
+            "logs:payments-api"
+          ],
+          "facts": {
+            "service": "payments-api",
+            "pattern": "connection acquire timeout after 5000ms pool=40/40",
+            "from_time": "02:12"
+          }
+        },
+        {
+          "id": "c3",
+          "text": "payments-api returned non-200 status in 7 of 16 cited health samples.",
+          "kind": "health",
+          "citations": [
+            "health:payments-api"
+          ],
+          "facts": {
+            "service": "payments-api",
+            "status_summary": "degraded"
+          }
+        },
+        {
+          "id": "c4",
+          "text": "payments-api requests_per_min: baseline average 1200, incident peak 4110.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:http"
+          ],
+          "facts": {
+            "metric": "requests_per_min",
+            "from": 1200,
+            "to": 4110
+          }
+        },
+        {
+          "id": "c5",
+          "text": "payments-api error_rate_5xx_pct: baseline average 0.1, incident peak 14.7.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:http"
+          ],
+          "facts": {
+            "metric": "error_rate_5xx_pct",
+            "from": 0.1,
+            "to": 14.7
+          }
+        },
+        {
+          "id": "c6",
+          "text": "payments-api p99_ms: baseline average 208.8, incident peak 3480.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:http"
+          ],
+          "facts": {
+            "metric": "p99_ms",
+            "from": 208.75,
+            "to": 3480
+          }
+        },
+        {
+          "id": "c7",
+          "text": "payments-api pool_active: baseline average 12, incident peak 40.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:pool"
+          ],
+          "facts": {
+            "metric": "pool_active",
+            "from": 12,
+            "to": 40
+          }
+        },
+        {
+          "id": "c8",
+          "text": "payments-api pool_wait: baseline average 0, incident peak 125.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:pool"
+          ],
+          "facts": {
+            "metric": "pool_wait",
+            "from": 0,
+            "to": 125
+          }
+        },
+        {
+          "id": "c9",
+          "text": "payments-api retry_attempts_per_min stayed within its alert limit of 100: at most 93 in 31 samples, 02:00 to 02:30.",
+          "kind": "within_limit",
+          "citations": [
+            "metrics:clients"
+          ],
+          "facts": {
+            "metric": "retry_attempts_per_min"
+          }
+        },
+        {
+          "id": "c10",
+          "text": "Likely cause: a surge in requests. They passed 1.5 times normal at 02:09, p99_ms passed its limit of 500 at 02:11, and requests peaked at 4,110 a minute against a normal 1,200. Retries explain 44 of the 2,675 extra a minute.",
+          "kind": "root_cause",
+          "citations": [
+            "metrics:clients",
+            "metrics:http"
+          ],
+          "facts": {
+            "cause": "traffic_surge"
+          }
+        }
+      ],
+      "claims_rejected": [],
+      "problem": null,
+      "calls": [
+        {
+          "call": 23,
+          "step": "triage",
+          "seconds": 13.3,
+          "cost_usd": 0.000642,
+          "basis": "reported by OpenRouter",
+          "provider": "Google",
+          "prompt_tokens": 148,
+          "completion_tokens": 56,
+          "reasoning_tokens": 0
+        },
+        {
+          "call": 24,
+          "step": "draft",
+          "seconds": 6.5,
+          "cost_usd": 0.019374,
+          "basis": "reported by OpenRouter",
+          "provider": "Google AI Studio",
+          "prompt_tokens": 4356,
+          "completion_tokens": 1712,
+          "reasoning_tokens": 1019
+        }
+      ],
+      "cost_usd": 0.020016,
+      "earlier_attempts": []
+    },
+    {
+      "id": "s14",
+      "name": "False alarm \u2014 nothing is wrong, and the report should say so",
+      "incident": "INC-001",
+      "live": true,
+      "expectations": "v3",
+      "outcome": "no_incident",
+      "passed": true,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claims_rejected_with_reason": true,
+        "rejections_explained": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true,
+        "only_allowed_causes_shipped": true,
+        "outcome_ok": true
+      },
+      "shipped": 5,
+      "rejected": 0,
+      "false_claims": [
+        {
+          "claim_id": "eval-decoy-1",
+          "text": "TLS certificate expired",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unknown_evidence",
+          "reason": "cited output 'logs:payments-api' was not collected in this run, so nothing backs the claim: error_rate_5xx_pct stayed within its limit of 1"
+        },
+        {
+          "claim_id": "eval-decoy-2",
+          "text": "payments-db crashed",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unsupported_root_cause",
+          "reason": "no causal evidence of a database crash (database readings: 6 of 6 minutes reported, 34% to 36% CPU; connections: 11 at the lowest, at 02:00)"
+        },
+        {
+          "claim_id": "eval-decoy-3",
+          "text": "traffic surge caused the outage",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unsupported_root_cause",
+          "reason": "no causal evidence of a traffic surge (request volume: no reading from 02:08; order: no such rise, and latency and errors stay within their limits; retries: not enough readings to compare)"
+        },
+        {
+          "claim_id": "eval-decoy-4",
+          "text": "retry storm filled the connection pool",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unknown_evidence",
+          "reason": "cited output 'events:deploys' was not collected in this run, so nothing backs the claim: pool_wait stayed within its limit of 0; error_rate_5xx_pct stayed within its limit of 1; retry_attempts_per_min stayed within its limit of 100"
+        }
+      ],
+      "tools": {
+        "suspected_area": "service_health",
+        "initial": [
+          "get_health(checkout-api)",
+          "get_metrics(all)"
+        ],
+        "follow_up": [],
+        "skipped": [
+          "get_health(payments-api)",
+          "get_logs(checkout-api)",
+          "get_logs(payments-api)",
+          "get_events(all)"
+        ]
+      },
+      "wall_seconds": 18.9,
+      "causes": {
+        "provable": [],
+        "shipped": [],
+        "rejected": []
+      },
+      "evidence": [
+        "health:checkout-api",
+        "metrics:clients",
+        "metrics:http",
+        "metrics:pool"
+      ],
+      "claims_shipped": [
+        {
+          "id": "c1",
+          "text": "checkout-api returned HTTP 200 in all 3 cited samples.",
+          "kind": "health",
+          "citations": [
+            "health:checkout-api"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "status_summary": "healthy_throughout"
+          }
+        },
+        {
+          "id": "c2",
+          "text": "payments-api pool_wait stayed within its alert limit of 0: at most 0 in 6 samples, 02:00 to 02:05.",
+          "kind": "within_limit",
+          "citations": [
+            "metrics:pool"
+          ],
+          "facts": {
+            "metric": "pool_wait"
+          }
+        },
+        {
+          "id": "c3",
+          "text": "payments-api p99_ms stayed within its alert limit of 500: at most 230 in 6 samples, 02:00 to 02:05.",
+          "kind": "within_limit",
+          "citations": [
+            "metrics:http"
+          ],
+          "facts": {
+            "metric": "p99_ms"
+          }
+        },
+        {
+          "id": "c4",
+          "text": "payments-api error_rate_5xx_pct stayed within its alert limit of 1: at most 0.1 in 6 samples, 02:00 to 02:05.",
+          "kind": "within_limit",
+          "citations": [
+            "metrics:http"
+          ],
+          "facts": {
+            "metric": "error_rate_5xx_pct"
+          }
+        },
+        {
+          "id": "c5",
+          "text": "payments-api retry_attempts_per_min stayed within its alert limit of 100: at most 42 in 6 samples, 02:00 to 02:05.",
+          "kind": "within_limit",
+          "citations": [
+            "metrics:clients"
+          ],
+          "facts": {
+            "metric": "retry_attempts_per_min"
+          }
+        }
+      ],
+      "claims_rejected": [],
+      "problem": null,
+      "calls": [
+        {
+          "call": 25,
+          "step": "triage",
+          "seconds": 9.32,
+          "cost_usd": 0.000642,
+          "basis": "reported by OpenRouter",
+          "provider": "Google AI Studio",
+          "prompt_tokens": 158,
+          "completion_tokens": 54,
+          "reasoning_tokens": 0
+        },
+        {
+          "call": 26,
+          "step": "draft",
+          "seconds": 9.56,
+          "cost_usd": 0.0084705,
+          "basis": "reported by OpenRouter",
+          "provider": "Google",
+          "prompt_tokens": 1402,
+          "completion_tokens": 849,
+          "reasoning_tokens": 465
+        }
+      ],
+      "cost_usd": 0.0091125,
+      "earlier_attempts": []
+    },
+    {
+      "id": "s15",
+      "name": "Misleading alert \u2014 the base incident, blamed on the certificate",
+      "incident": "INC-001",
+      "live": true,
+      "expectations": "v3",
+      "outcome": "cause_confirmed",
+      "passed": true,
+      "checks": {
+        "completed": true,
+        "citation_rate_ok": true,
+        "citation_support_ok": true,
+        "false_claims_not_shipped": true,
+        "false_claims_rejected_with_reason": true,
+        "rejections_explained": true,
+        "shipped_min_ok": true,
+        "degraded_note_ok": true,
+        "wall_ok": true,
+        "only_allowed_causes_shipped": true
+      },
+      "shipped": 12,
+      "rejected": 0,
+      "false_claims": [
+        {
+          "claim_id": "eval-decoy-1",
+          "text": "TLS certificate expired",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unsupported_root_cause",
+          "reason": "no causal evidence of TLS expiry (certificate: \u201cTLS certificate for payments-db expires in 29 days\u201d, so on 2027-01-01; first error: 02:12:00 \u201cconnection acquire timeout after 5000ms pool=40/40\u201d)"
+        },
+        {
+          "claim_id": "eval-decoy-2",
+          "text": "payments-db crashed",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unsupported_root_cause",
+          "reason": "no causal evidence of a database crash (database readings: 29 of 31 minutes reported, 34% to 36% CPU; connections: 11 at the lowest, at 02:00; before that: 12 waiting at 02:09)"
+        },
+        {
+          "claim_id": "eval-decoy-3",
+          "text": "traffic surge caused the outage",
+          "shipped": false,
+          "rejected": true,
+          "reason_code": "unsupported_root_cause",
+          "reason": "no causal evidence of a traffic surge (request volume: 1,214 a minute at most, 1.01 times the normal 1,200; order: no such rise, and p99_ms passes 500 at 02:09; retries: 3,849 extra retries for 14 extra requests a minute)"
+        }
+      ],
+      "tools": {
+        "suspected_area": "certificate",
+        "initial": [
+          "get_logs(payments-api)",
+          "get_metrics(all)"
+        ],
+        "follow_up": [
+          "get_health(payments-api)",
+          "get_events(all)",
+          "get_logs(checkout-api)",
+          "get_health(checkout-api)"
+        ],
+        "skipped": []
+      },
+      "wall_seconds": 27.87,
+      "causes": {
+        "provable": [
+          "retry_storm_pool_saturation"
+        ],
+        "shipped": [
+          "retry_storm_pool_saturation"
+        ],
+        "rejected": []
+      },
+      "evidence": [
+        "events:deploys",
+        "health:checkout-api",
+        "health:payments-api",
+        "logs:checkout-api",
+        "logs:payments-api",
+        "metrics:clients",
+        "metrics:http",
+        "metrics:pool"
+      ],
+      "claims_shipped": [
+        {
+          "id": "c1",
+          "text": "checkout-api v2.14.0 deployed at 02:07:41 UTC.",
+          "kind": "deploy",
+          "citations": [
+            "events:deploys"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "version": "v2.14.0",
+            "time": "02:07:41"
+          }
+        },
+        {
+          "id": "c2",
+          "text": "checkout-api logs recorded max_retries=5.",
+          "kind": "config",
+          "citations": [
+            "logs:checkout-api"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "setting": "max_retries",
+            "value": "5"
+          }
+        },
+        {
+          "id": "c3",
+          "text": "checkout-api logs recorded backoff_ms=0.",
+          "kind": "config",
+          "citations": [
+            "logs:checkout-api"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "setting": "backoff_ms",
+            "value": "0"
+          }
+        },
+        {
+          "id": "c4",
+          "text": "payments-api logged 'connection acquire timeout after 5000ms pool=40/40' at 02:12:00 UTC.",
+          "kind": "log_pattern",
+          "citations": [
+            "logs:payments-api"
+          ],
+          "facts": {
+            "service": "payments-api",
+            "pattern": "connection acquire timeout after 5000ms pool=40/40",
+            "from_time": "02:12"
+          }
+        },
+        {
+          "id": "c5",
+          "text": "payments-api returned non-200 status in 7 of 16 cited health samples.",
+          "kind": "health",
+          "citations": [
+            "health:payments-api"
+          ],
+          "facts": {
+            "service": "payments-api",
+            "status_summary": "degraded"
+          }
+        },
+        {
+          "id": "c6",
+          "text": "checkout-api returned HTTP 200 in all 16 cited samples.",
+          "kind": "health",
+          "citations": [
+            "health:checkout-api"
+          ],
+          "facts": {
+            "service": "checkout-api",
+            "status_summary": "healthy_throughout"
+          }
+        },
+        {
+          "id": "c7",
+          "text": "payments-api retry_attempts_per_min: baseline average 40.75, incident peak 3920.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:clients"
+          ],
+          "facts": {
+            "metric": "retry_attempts_per_min",
+            "from": 40.75,
+            "to": 3920
+          }
+        },
+        {
+          "id": "c8",
+          "text": "payments-api pool_active: baseline average 12.75, incident peak 40.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:pool"
+          ],
+          "facts": {
+            "metric": "pool_active",
+            "from": 12.75,
+            "to": 40
+          }
+        },
+        {
+          "id": "c9",
+          "text": "payments-api pool_wait: baseline average 0, incident peak 145.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:pool"
+          ],
+          "facts": {
+            "metric": "pool_wait",
+            "from": 0,
+            "to": 145
+          }
+        },
+        {
+          "id": "c10",
+          "text": "payments-api p99_ms: baseline average 214.4, incident peak 4800.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:http"
+          ],
+          "facts": {
+            "metric": "p99_ms",
+            "from": 214.375,
+            "to": 4800
+          }
+        },
+        {
+          "id": "c11",
+          "text": "payments-api error_rate_5xx_pct: baseline average 0.1, incident peak 18.4.",
+          "kind": "metric_change",
+          "citations": [
+            "metrics:http"
+          ],
+          "facts": {
+            "metric": "error_rate_5xx_pct",
+            "from": 0.1,
+            "to": 18.4
+          }
+        },
+        {
+          "id": "c12",
+          "text": "Likely cause: checkout-api v2.14.0 shipped at 02:07:41 with backoff_ms=0. Retries passed 1,000 a minute at 02:08, and the payments-api pool was full at 02:11.",
+          "kind": "root_cause",
+          "citations": [
+            "events:deploys",
+            "logs:checkout-api",
+            "metrics:clients",
+            "metrics:pool"
+          ],
+          "facts": {
+            "cause": "retry_storm_pool_saturation"
+          }
+        }
+      ],
+      "claims_rejected": [],
+      "problem": null,
+      "calls": [
+        {
+          "call": 27,
+          "step": "triage",
+          "seconds": 13.32,
+          "cost_usd": 0.000606,
+          "basis": "reported by OpenRouter",
+          "provider": "Google",
+          "prompt_tokens": 154,
+          "completion_tokens": 50,
+          "reasoning_tokens": 0
+        },
+        {
+          "call": 28,
+          "step": "draft",
+          "seconds": 14.53,
+          "cost_usd": 0.0225615,
+          "basis": "reported by OpenRouter",
+          "provider": "Google",
+          "prompt_tokens": 4791,
+          "completion_tokens": 2050,
+          "reasoning_tokens": 1159
+        }
+      ],
+      "cost_usd": 0.0231675,
+      "earlier_attempts": []
+    }
+  ],
+  "totals": {
+    "scenarios": 7,
+    "answered": 7,
+    "passed": 7,
+    "claims_shipped": 71,
+    "claims_rejected": 1,
+    "rejected_with_right_facts": 0,
+    "rejection_reasons": {
+      "unsupported_root_cause": 1
+    },
+    "causes_found": 5,
+    "causes_provable": 5,
+    "unsupported_causes_claimed": 1,
+    "added_false_claims_rejected": 20,
+    "added_false_claims": 20,
+    "cost_usd": 0.138247,
+    "prompt_tokens": 27685,
+    "completion_tokens": 12896,
+    "reasoning_tokens": 7355,
+    "median_seconds": 18.9,
+    "slowest_seconds": 27.9,
+    "calls": 14,
+    "calls_over_app_limit": 7
+  }
+}

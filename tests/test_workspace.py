@@ -8,11 +8,13 @@ from fastapi.testclient import TestClient
 
 import app.server as server
 from app.agents import REJECTION_CODES, Claim
-from app.demo import FALSE_CLAIMS, TEMPLATES, custom_claim, field_name
+from app.causes import RULES
+from app.demo import FALSE_CLAIMS, TEMPLATES, custom_claim, false_claims, field_name
 from app.evidence import PLAIN_ENGLISH, explain
+from app.incidents import INCIDENTS
 from app.llm import StubLLM
 from app.pipeline import run_incident
-from app.scenarios import alert_for, load_suite
+from app.scenarios import alert_for, incident_for, load_suite
 from app.workspace import SCENARIOS, Selection, render_report_page
 from eval.breaker import INJECTIONS
 
@@ -75,7 +77,7 @@ def test_home_offers_every_scenario_and_labels_stub_mode():
     assert "$0 API spend, no paid model calls" in response.text
     for sid in SCENARIOS:
         assert response.text.count(f'value="{sid}"') == 1
-    assert {entry["scenario"]["id"] for entry in load_suite("v2")} | {"false-alarm"} == set(SCENARIOS)
+    assert [entry["scenario"]["id"] for entry in load_suite("v3")] == list(SCENARIOS)
 
 
 @pytest.mark.parametrize("sid", sorted(SCENARIOS))
@@ -99,10 +101,33 @@ def test_unknown_service_still_rejects_injected_claims():
     assert "unknown_evidence" in card and "not captured in this run" in card
 
 
+@pytest.mark.parametrize("sid, headline", [
+    ("s01", "Supported cause: Retry storm saturating the DB pool"), ("s11", "Supported cause: TLS certificate expiry"),
+    ("s12", "Supported cause: Database crash"), ("s13", "Supported cause: Customer traffic surge"),
+    ("s14", "No incident found"), ("s15", "No supported cause: 11 claims shipped, 1 rejected"),
+    ("s10", "No supported cause: 9 claims shipped, 1 rejected"),
+])
+def test_a_plain_run_leads_with_what_the_evidence_settled(sid, headline):
+    page = _run({"scenario": sid, "inject": "none"})
+    assert re.search(r"<h1[^>]*>(.*?)</h1>", page).group(1) == headline
+    assert f"({incident_for(SCENARIOS[sid])}) · False-claim injection: OFF" in page
+    injected = _run({"scenario": sid, "inject": "preset"})
+    assert "All 3 injected false claims were rejected</h1>" in injected
+    assert '<p class="outcome">' in injected
+
+
+def test_a_misleading_alert_fools_the_stub_and_not_the_verifier():
+    parsed = _Page(_run({"scenario": "s15", "inject": "preset"}))
+    drafted = parsed.card("c12")
+    assert drafted.startswith("Stub draft Rejected") and "expired TLS certificate" in drafted
+    assert "The cause this evidence does support: Retry storm saturating the DB pool." in drafted
+    assert "The stub's own draft made this same claim (c12)." in parsed.card("demo-tls")
+
+
 def test_scenario_failure_injection_and_window_reach_the_run():
     assert "get_metrics(all) failed 1x and was absorbed by retry" in _run(
         {"scenario": "s02", "inject": "none"})
-    assert "11 samples" in _Page(_run({"scenario": "s10", "inject": "none"})).card("c10")
+    assert "38 at most, at 02:10" in _Page(_run({"scenario": "s10", "inject": "none"})).card("c10")
 
 
 # ---------------------------------------------------------------- injection
@@ -116,12 +141,14 @@ def test_injected_claims_are_badged_apart_from_the_stub_draft():
         assert "Stub draft" not in card
     for card in (parsed.card(f"c{n}") for n in range(1, 13)):
         assert card.startswith("Stub draft") and "Injected" not in card
-    assert "The stub's own draft made this same claim (c9)." in parsed.card("demo-tls")
+    assert "made this same claim" not in parsed.card("demo-tls")
 
 
 @pytest.mark.parametrize("kind", sorted(TEMPLATES))
 def test_each_custom_claim_example_is_rejected(kind):
     page = _run(_form(kind))
+    assert f'id="type-{kind}" checked' in page and f'class="panel panel-{kind}"' in page
+    assert f".panel-{kind}" in (ROOT / "app/static/workspace.css").read_text()
     assert "Your claim was rejected" in page
     card = _Page(page).card("demo-custom")
     assert card.startswith("Injected by you Rejected")
@@ -137,10 +164,30 @@ def test_blank_wording_follows_the_values():
         _run(_form("deploy", version="{service}"))).card("demo-custom")
 
 
+@pytest.mark.parametrize("cause", sorted(RULES))
+def test_a_judges_root_cause_gets_the_verdict_its_evidence_earns(cause):
+    """The same form, sent to all four incidents, ships on exactly one."""
+    form = _form("root_cause", cause=cause, citations=", ".join(sorted(RULES[cause].sources)))
+    shipped = [sid for sid in ("s01", "s11", "s12", "s13") if "Your claim shipped, because the evidence supports it"
+               in _run({**form, "scenario": sid, "scope": "full"})]
+    assert len(shipped) == 1
+
+
 def test_true_custom_claim_ships_with_text_taken_from_the_evidence():
-    page = _run(_form(to="3920", text="Everything is on fire."))
+    page = _run(_form(to="3920"))
     assert "Your claim shipped, because the evidence supports it" in page
     card = _Page(page).card("demo-custom")
+    assert "payments-api retry_attempts_per_min: baseline average 40.75, incident peak 3920." in card
+    assert "went from 40 to 3920.” The report states what the evidence shows instead." in card
+
+
+@pytest.mark.parametrize("scenario, changes", [("s01", {"to": "3920"}), ("s10", {"to": "3900"})])
+def test_a_false_sentence_with_true_values_is_never_called_supported(scenario, changes):
+    page = _run(_form(scenario=scenario, text="Everything is on fire.", **changes))
+    assert "the evidence supports it" not in page
+    assert '<h1 class="warn">Your values shipped. Your wording was not checked, so it was replaced</h1>' in page
+    card = _Page(page).card("demo-custom")
+    assert "nothing here says that wording is true" in card
     assert "payments-api retry_attempts_per_min: baseline average 40.75, incident peak 3920." in card
     assert "The claim said: “Everything is on fire.”" in card
     postmortem = page.split('class="postmortem"')[1].split("</pre>")[0]
@@ -227,8 +274,9 @@ def test_claimed_and_observed_values_are_shown_side_by_side():
     assert "Start (average before 02:08) 40 40.75 Match" in card
     assert "Observed peak 3,920 Claimed 500" in card
     assert "unsupported_facts" in card
-    assert "TLS certificate expiry TLS certificate for payments-db expires in 29 days" in (
-        _Page(page).card("demo-tls"))
+    tls = _Page(page).card("demo-tls")
+    assert "Needed vs. observed Check Needed Observed Result Certificate Expired by 02:12:00, when errors start" in tls
+    assert "“TLS certificate for payments-db expires in 29 days”, so on 2027-01-01 Mismatch" in tls
 
 
 def test_decisive_records_are_marked_in_the_full_output():
@@ -245,18 +293,22 @@ def test_decisive_records_are_marked_in_the_full_output():
 
 def test_comparison_always_agrees_with_the_verdict():
     custom = [custom_claim(kind, _form(kind)) for kind in TEMPLATES]
+    custom += [Claim(f"cause-{cause}", "-", "root_cause", sorted(rule.sources), {"cause": cause})
+               for cause, rule in RULES.items()]
+    custom += [Claim("quiet", "-", "within_limit", ["metrics:clients"], {"metric": "retry_attempts_per_min"})]
     reversed_change = Claim("inj-direction", "Requests fell.", "metric_change", ["metrics:http"],
                             {"metric": "requests_per_min", "from": 1300, "to": 1200})
     checked = 0
-    for entry in load_suite("v2"):
+    for entry in load_suite("v3"):
         alert, inject, failure_point = alert_for(entry["scenario"])
         report = run_incident(alert, client=StubLLM(), inject=inject, failure_point=failure_point,
+                              incident=incident_for(entry["scenario"]),
                               extra_claims=[*FALSE_CLAIMS, *INJECTIONS, *custom, reversed_change])
         for claim in report["claims_shipped"] + report["claims_rejected"]:
             rows = explain(claim, report["tool_outputs"]).rows
             assert rows and all(row.match for row in rows) == ("reason_code" not in claim), claim
             checked += 1
-    assert checked > 200
+    assert checked > 500
 
 
 def test_every_rejection_code_has_a_plain_explanation():
@@ -272,7 +324,7 @@ def test_pipeline_panel_matches_the_run():
     page = render_report_page(report, Selection(), server.tracing.get_trace(report["trace_id"]))
     assert "8 outputs from 6 tool calls" in page
     assert "12 by the stub, 3 injected" in page
-    assert "9 accepted, 6 rejected" in page
+    assert "12 accepted, 3 rejected" in page
     for stage in report["stages"]:
         assert f"{stage['duration_ms']:.2f} ms" in page
     assert f'href="/traces/{report["trace_id"]}"' in page
@@ -283,6 +335,45 @@ def test_trace_panel_shows_only_the_runs_own_spans():
     page = _run({"scenario": "s01", "inject": "none"})
     assert "incident.run" in page and "tool.get_events" in page
     assert "fastapi" not in page
+
+
+# ---------------------------------------------------------------- contrast
+
+def test_the_contrast_page_shows_one_claim_with_two_verdicts():
+    page = client.get("/contrast").text
+    rejected, shipped = _Page(page).cards
+    assert rejected.startswith("Rejected INC-001 Retry storm") and "expires in 29 days" in rejected
+    assert shipped.startswith("Shipped INC-002 Certificate expired") and "expired at 02:12:00" in shipped
+    assert "What would make this claim ship?" in rejected and "What would make" not in shipped
+    assert page.count("The root cause was: TLS certificate expiry.") == 1
+
+
+@pytest.mark.parametrize("cause", sorted(RULES))
+def test_the_matrix_ships_each_cause_on_one_incident(cause):
+    page = client.get(f"/contrast?claim={cause}").text
+    rows = page.split("<tbody>")[-1].split("</tbody>")[0].split("<tr>")[1:]
+    assert len(rows) == len(RULES) == len(INCIDENTS) == 4
+    for row in rows:
+        assert row.count(">Shipped<") == 1 and row.count(">Rejected<") == 3
+    columns = [["Shipped" in cell for cell in row.split("<td")[1:]] for row in rows]
+    assert all(sum(column) == 1 for column in zip(*columns))
+    assert sorted(card.split()[0] for card in _Page(page).cards) == ["Rejected", "Shipped"]
+
+
+@pytest.mark.parametrize("cause", sorted(RULES))
+def test_running_a_contrast_claim_gives_the_verdict_the_page_showed(cause):
+    page = client.get(f"/contrast?claim={cause}").text
+    for card in (part.split("</article>")[0] for part in page.split("<article")[1:]):
+        fields = dict(re.findall(r'type="hidden" name="([^"]+)" value="([^"]*)"', card))
+        headline = re.search(r"<h1[^>]*>(.*?)</h1>", _run(fields)).group(1)
+        assert headline == ("Your claim shipped, because the evidence supports it" if ">Shipped<" in card
+                            else "Your claim was rejected")
+
+
+def test_the_contrast_page_is_linked_and_refuses_unknown_claims():
+    assert client.get("/").text.count('href="/contrast"') == 2
+    assert 'href="/contrast?claim=retry_storm_pool_saturation"' in _run({"scenario": "s01", "inject": "none"})
+    assert client.get("/contrast?claim=gremlins").status_code == 404
 
 
 # ---------------------------------------------------------------- escaping
@@ -302,7 +393,7 @@ def test_hostile_custom_input_is_escaped_everywhere(kind):
 
 def test_hostile_text_in_a_shipped_claim_is_escaped():
     page = _run(_form(to="3920", text=XSS))
-    assert "Your claim shipped" in page
+    assert "Your wording was not checked" in page
     assert "<script>alert" not in page and "&lt;script&gt;alert(1)" in page
 
 

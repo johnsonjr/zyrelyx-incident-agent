@@ -2,7 +2,8 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app.demo import FALSE_CLAIMS
+from app.demo import FALSE_CLAIMS, false_claims
+from app.incidents import INCIDENTS
 from app.llm import StubLLM
 from app.pipeline import run_incident
 from app.server import app
@@ -22,10 +23,11 @@ def test_demo_run_renders_verified_report():
     assert resp.status_code == 200
     page = resp.text
     assert "Synthetic telemetry" in page
-    assert "Shipped" in page and "Rejected" in page
-    # the stub draft's planted TLS claim is rejected on the plain run too
-    assert "TLS certificate expiring" in page
-    assert "no causal evidence of TLS expiry" in page
+    assert "Supported cause: Retry storm saturating the DB pool" in page
+    # nothing false is planted unless someone asks for it
+    assert "False-claim injection: OFF" in page
+    assert "The evidence supports everything the stub drafted." in page
+    assert "TLS certificate expiring" not in page and "Injected" not in page
 
 
 def test_demo_inject_rejects_every_false_claim_with_reasons():
@@ -43,12 +45,15 @@ def test_demo_inject_rejects_every_false_claim_with_reasons():
     assert "not captured in this run" in page
 
 
-def test_injected_claims_never_ship_at_pipeline_level():
-    r = run_incident(client=StubLLM(), extra_claims=FALSE_CLAIMS)
+@pytest.mark.parametrize("incident", sorted(INCIDENTS))
+def test_injected_claims_never_ship_at_pipeline_level(incident):
+    planted = false_claims(incident)
+    r = run_incident(client=StubLLM(), extra_claims=planted, incident=incident)
     shipped_ids = {c["id"] for c in r["claims_shipped"]}
     rejected = {x["claim_id"]: x for x in r["claims_rejected"]}
-    assert r["claims_injected"] == len(FALSE_CLAIMS)
-    for claim in FALSE_CLAIMS:
+    assert r["claims_injected"] == len(planted) == 3
+    assert len({rejected[claim.id]["reason_code"] for claim in planted}) == 3  # one per failure mode
+    for claim in planted:
         assert claim.id not in shipped_ids
         assert claim.id in rejected
         assert rejected[claim.id]["reason"]

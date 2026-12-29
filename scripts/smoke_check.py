@@ -5,7 +5,7 @@
 
 Exits 0 only if every check passes. It sends no token, so a server that needs
 one, or that would call a paid provider, fails here without running anything.
-Uses two of the 30 runs a minute that one visitor gets. Needs only the standard library.
+Uses four of the 30 runs a minute that one visitor gets. Needs only the standard library.
 """
 from __future__ import annotations
 
@@ -18,6 +18,9 @@ import urllib.request
 TIMEOUT_S = 15
 STUB_BADGE = "Deterministic stub mode"
 CAUGHT = "All 3 injected false claims were rejected"
+CONTRAST = "Same claim, different evidence"
+REJECTED = "Your claim was rejected"
+SHIPPED = "Your claim shipped, because the evidence supports it"
 
 
 def fetch(url: str, data: bytes | None = None) -> str:
@@ -51,24 +54,37 @@ def check_home(base: str) -> str:
 def check_run(base: str) -> str:
     report = json.loads(fetch(f"{base}/run", b""))
     expect(report["provider"] == "stub", f"provider is {report['provider']!r}, expected 'stub'")
-    shipped, rejected = len(report["claims_shipped"]), len(report["claims_rejected"])
-    expect(shipped > 0 and rejected > 0, f"{shipped} claims shipped and {rejected} rejected")
+    shipped = len(report["claims_shipped"])
+    expect(shipped > 0 and report["outcome"] == "cause_confirmed", f"{shipped} claims shipped, {report['outcome']}")
     trace_id = report["trace_id"]
     trace = json.loads(fetch(f"{base}/traces/{trace_id}"))
     expect(any(span["name"] == "incident.run" for span in trace["spans"]), "trace is incomplete")
-    return f"stub provider, {shipped} shipped, {rejected} rejected, trace {trace_id}"
+    return f"stub provider, {shipped} claims shipped, trace {trace_id}"
 
 
-def check_workspace(base: str) -> str:
-    form = urllib.parse.urlencode({"scenario": "s01", "inject": "preset"}).encode()
-    page = fetch(f"{base}/workspace/run", form)
+def run_scenario(base: str, headline: str, **form: str) -> None:
+    page = fetch(f"{base}/workspace/run", urllib.parse.urlencode(form).encode())
     expect(STUB_BADGE in page, f"page does not say '{STUB_BADGE}'")
-    expect(CAUGHT in page, f"page does not say '{CAUGHT}'")
+    expect(headline in page, f"page for {form['scenario']} does not say '{headline}'")
+
+
+def check_false_claims(base: str) -> str:
+    run_scenario(base, CAUGHT, scenario="s01", inject="preset")
     return "3 of 3 injected false claims rejected"
 
 
-CHECKS = (("GET /health", check_health), ("GET /", check_home),
-          ("POST /run", check_run), ("POST /workspace/run", check_workspace))
+def check_same_claim(base: str) -> str:
+    """The evidence has to decide: one claim, two incidents, opposite verdicts."""
+    claim = {"inject": "custom", "claim_type": "root_cause", "scope": "full", "root_cause.cause": "tls_expiry",
+             "root_cause.citations": "logs:payments-api", "root_cause.text": ""}
+    expect(CONTRAST in fetch(f"{base}/contrast"), f"/contrast does not say '{CONTRAST}'")
+    run_scenario(base, REJECTED, scenario="s01", **claim)
+    run_scenario(base, SHIPPED, scenario="s11", **claim)
+    return "TLS expiry rejected on INC-001 and shipped on INC-002"
+
+
+CHECKS = (("GET /health", check_health), ("GET /", check_home), ("POST /run", check_run),
+          ("False claims", check_false_claims), ("Same claim, two incidents", check_same_claim))
 
 
 def main(argv: list[str]) -> int:

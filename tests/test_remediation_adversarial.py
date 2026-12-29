@@ -107,11 +107,12 @@ def test_traffic_hypothesis_with_missing_baseline_is_rejected_without_raising():
         "missing-baseline",
         "End-user traffic caused the outage.",
         "root_cause",
-        ["metrics:http"],
+        ["metrics:clients", "metrics:http"],
         {"cause": "traffic_surge"},
     )
 
-    assert verify_claim(claim, incident_evidence(("02:12", "02:18"))) is not None
+    reason = verify_claim(claim, incident_evidence(("02:12", "02:18")))
+    assert reason.startswith("no causal evidence of a traffic surge (request volume: no reading before 02:08;")
 
 
 def test_malformed_draft_shape_falls_back_to_the_stub():

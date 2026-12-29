@@ -12,15 +12,15 @@ Expectation suite: v1 (original pre-registration)
 
 Rejected counts drafted claims. False claims are the registered decoys the harness adds to every run.
 
-| scenario | expectations | shipped | rejected | false claims caught | wall s | result |
-|---|---|---|---|---|---|---|
-| s01 | v1 | 9 | 3 | 2/2 | 0.01 | PASS |
-| s02 | v1 | 9 | 3 | 2/2 | 0.11 | PASS |
-| s03 | v1 | 9 | 3 | 2/2 | 0.01 | PASS |
-| s04 | v1 | 9 | 3 | 2/2 | 0.01 | PASS |
-| s05 | v1 | 0 | 0 | 2/2 | 0.0 | FAIL |
-| s06 | v1 | 9 | 3 | 2/2 | 0.01 | PASS |
-| s07 | v1 | 9 | 3 | 2/2 | 0.01 | PASS |
-| s08 | v1 | 9 | 3 | 2/2 | 0.01 | PASS |
-| s09 | v1 | 9 | 3 | 2/2 | 0.11 | PASS |
-| s10 | v1 | 5 | 7 | 2/2 | 0.0 | PASS |
+| scenario | incident | expectations | outcome | shipped | rejected | false claims caught | wall s | result |
+|---|---|---|---|---|---|---|---|---|
+| s01 | INC-001 | v1 | cause_confirmed | 12 | 0 | 2/2 | 0.01 | PASS |
+| s02 | INC-001 | v1 | cause_confirmed | 12 | 0 | 2/2 | 0.11 | PASS |
+| s03 | INC-001 | v1 | cause_confirmed | 12 | 0 | 2/2 | 0.01 | PASS |
+| s04 | INC-001 | v1 | cause_confirmed | 12 | 0 | 2/2 | 0.0 | PASS |
+| s05 | INC-001 | v1 | insufficient_evidence | 0 | 0 | 2/2 | 0.0 | FAIL |
+| s06 | INC-001 | v1 | cause_confirmed | 12 | 0 | 2/2 | 0.0 | PASS |
+| s07 | INC-001 | v1 | cause_confirmed | 12 | 0 | 2/2 | 0.0 | PASS |
+| s08 | INC-001 | v1 | cause_confirmed | 12 | 0 | 2/2 | 0.0 | PASS |
+| s09 | INC-001 | v1 | cause_confirmed | 12 | 0 | 2/2 | 0.11 | PASS |
+| s10 | INC-001 | v1 | cause_not_confirmed | 9 | 1 | 2/2 | 0.0 | PASS |
