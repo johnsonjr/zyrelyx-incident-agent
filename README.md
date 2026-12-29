@@ -98,7 +98,7 @@ from the evidence.
   local verification and rendering. Provider failures and tool retries appear in
   `degraded_mode`.
 - Stub runs are limited to 120 starts per minute and 4 at once, shared by all
-  visitors. Live runs have their own limit of 15 and 2. Over the limit, the
+  visitors, and each visitor can start 30 of them. Live runs have their own limit of 15 and 2. Over the limit, the
   server returns 429 with `Retry-After`. Starts are counted in SQLite, at
   `RATE_LIMIT_DB_PATH` or `rate_limits.db` beside the trace database, so
   restarts don't reset them. The limit on runs at once is per process. If the

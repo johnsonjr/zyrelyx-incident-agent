@@ -109,7 +109,7 @@ anonymous visitor can do:
 |---|---|
 | Container | 512 MB of memory, 1 CPU, 64 processes and threads, 32 MB `/tmp`, read-only files, no root and no capabilities |
 | Requests | 300 a minute per visitor and 1,200 in total, then 429. `/health` is exempt |
-| Runs | 120 a minute and 4 at once, shared by everyone |
+| Runs | 30 a minute per visitor. 120 a minute and 4 at once, shared by everyone |
 | Request bodies | 64 KB at most, then 413. The run routes allow 8 KB or 16 KB |
 | Browser | A Content Security Policy that blocks inline and third-party code, and headers that stop framing and content sniffing |
 | Scanners | `/docs`, `/redoc` and `/openapi.json` return 404. `/robots.txt` asks crawlers to stay away |
@@ -120,8 +120,8 @@ counted by /64 network. Request counts are kept in memory and reset on restart.
 
 What this does not stop:
 
-- **One bot can use up the shared run limit.** Judges can still open pages and
-  traces, but new runs get a 429 until the minute passes.
+- **Four or more addresses together can use up the shared run limit.** Judges can
+  still open pages and traces, but new runs get a 429 until the minute passes.
 - **A bot's runs push out older traces**, since only the newest 50 are kept.
 - **A flood from many addresses** can reach the total and block everyone for up
   to a minute at a time. `tailscale funnel reset` takes the app offline.
@@ -135,6 +135,8 @@ looser policy.
 - **"Too many requests" (429):** one address made 300 requests in a minute, or
   all visitors made 1,200. The message says how long to wait. Judges behind one
   office network share an address.
+- **"Too many runs from your address" (429):** one address started 30 runs in a
+  minute. Judges behind one office network share this too.
 - **"Too many runs in the last minute" (429):** all judges share 120 runs per
   minute. The page says how long to wait.
 - **"Other runs are still in progress" (429):** four runs are already going. Try

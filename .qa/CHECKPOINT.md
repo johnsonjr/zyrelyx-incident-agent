@@ -14,7 +14,7 @@
 
 | Check | Result |
 | --- | --- |
-| `python -m pytest` | 478 passed, 0 failed |
+| `python -m pytest` | 480 passed, 0 failed |
 | `python -m eval.run_eval --provider stub --suite v2` | [10 of 10 scenarios](../evidence/v2/eval_suite_v2.md) |
 | `python -m eval.run_eval --provider stub --suite v1` | [9 of 10](../evidence/v2/eval_suite_v1.md), `s05` fails as registered |
 | `python -m eval.breaker` | [Failures absorbed, 10 of 10 false claims caught](../evidence/v2/breaker_results.md) |
@@ -32,7 +32,7 @@ last two need authorization.
 - QA-007. Run starts are limited through SQLite and survive restarts. Concurrency is capped per server process, and separate instances with separate disks keep separate counts.
 - QA-008. Explicit `diagnostic_scope=health` selects health and metrics. `full` selects every tool. The default is now adaptive: the alert picks the first tools and the evidence widens from there. Its limits and keywords are tuned to the fixture, and true claims about a skipped source are rejected as not collected.
 - QA-009. v2 is hosted with Compose and a free tunnel. The stack is checked on AMD64 and its ARM64 image under emulation, but OrbStack on a real Mac and the public tunnel are not tested yet. v1's Cloud Run service no longer responds. See the [hosting record](../evidence/DEPLOYMENT.md).
-- One visitor can use up the shared limit of 120 runs per minute, and enough runs push out older traces. Page views have a per-visitor limit; runs do not.
+- Each visitor can start 30 runs per minute, but four or more addresses together can use up the shared 120. Enough runs push out older traces.
 - v2 has not been run on a live model. The published live metrics are from v1.
 - QA-012. With `TRACE_DB_PATH` set, traces are stored in SQLite and survive locks and restarts. Without it, they last only as long as the process.
 - The diagnostics and verifier were validated on synthetic fixture telemetry and the supported claim types.
