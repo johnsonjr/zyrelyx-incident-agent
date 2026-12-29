@@ -33,7 +33,8 @@ the workspace through a free tunnel.
 ## Judge workspace
 
 Open `/`, choose an incident, and add false claims: three built in, or one you
-write yourself. The results page shows:
+write yourself. The agent picks its own tools unless you choose "Call every
+tool". The results page shows:
 
 - each claim's claimed values beside the observed ones, with the reason for
   every rejection
@@ -67,8 +68,8 @@ from the evidence.
   already accepted, the `evidence_needed`, or how to `rerun`. It tells a skipped
   source apart from one that does not exist. Some causes are `not_provable`: the
   verifier has no check that can confirm them.
-- Set `diagnostic_scope` in a JSON alert to override this: `full` calls every
-  tool, and `health` calls only health and metrics.
+- Set `diagnostic_scope` in a JSON alert to override the routing: `full` calls
+  every tool, and `health` calls only health and metrics.
 - Provider calls have an eight-second step budget. The pipeline defaults to a
   20-second incident budget for provider waits and tool retries, followed by
   local verification and rendering. Provider failures and tool retries appear in
