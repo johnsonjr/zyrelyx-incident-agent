@@ -22,9 +22,7 @@ See the [QA checkpoint](.qa/CHECKPOINT.md) for test evidence.
 5. **Built-with tags:** python, fastapi, opentelemetry, sqlite, docker,
    anthropic-claude, openrouter. The last two were used for v1's live runs.
 6. **Remaining form steps:** complete whatever the manage page still lists
-   (media, additional info, team). Note anything that needs JJ (e.g. an
-   eligibility attestation — the students-only rule is an accepted risk on the
-   record; answer truthfully, do not engineer around it).
+   (media, additional info, team).
 
 ## Already in the draft (check for old wording)
 
