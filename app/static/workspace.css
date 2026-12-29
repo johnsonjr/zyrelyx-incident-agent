@@ -121,6 +121,9 @@ h1.warn { color: var(--warn); }
 .why { margin-top: .5rem; }
 .reason, .note { font-size: .9rem; color: var(--soft); margin-top: .3rem; overflow-wrap: anywhere; }
 .note { color: var(--own); }
+.counterfactual { margin-top: .8rem; padding: .7rem .85rem; background: #f3f6ff; border-left: 3px solid var(--action); border-radius: 0 6px 6px 0; font-size: .92rem; overflow-wrap: anywhere; }
+.counterfactual h4 { margin-top: 0; }
+.counterfactual .hint { margin-top: .4rem; }
 .claim summary { margin-top: .5rem; font-size: .9rem; color: var(--ok); }
 table { width: 100%; border-collapse: collapse; font-size: .88rem; margin-top: .8rem; }
 caption { text-align: left; font-weight: 700; font-size: .85rem; padding-bottom: .3rem; }

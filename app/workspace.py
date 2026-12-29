@@ -37,6 +37,10 @@ INJECTIONS = {
     "preset": ("Three built-in false claims", "A wrong root cause, a made-up citation and a wrong number."),
     "custom": ("Write your own", "Make up a claim and try to get it past the verifier."),
 }
+TOOL_CHOICES = {
+    "adaptive": ("Let the agent choose", "It starts from the alert and widens when the evidence calls for it."),
+    "full": ("Call every tool", "Nothing is skipped, so every claim can be checked."),
+}
 STAGES = {"triage": "Triage", "collect": "Collect evidence", "draft": "Draft claims",
           "verify": "Verify", "report": "Ship or reject"}
 
@@ -47,6 +51,7 @@ class Selection:
     inject: str = "preset"
     claim_type: str = "metric_change"
     values: dict[str, str] = field(default_factory=dict)
+    scope: str = "adaptive"
 
 
 def scenario_title(sid: str) -> str:
@@ -148,6 +153,9 @@ def _form(selection: Selection) -> Safe:
            el("div", [_choice("inject", key, title, note, selection.inject, f"inject-{key}")
                       for key, (title, note) in INJECTIONS.items()], class_="choices three"),
            _custom_fields(selection)),
+        el("fieldset", el("legend", "3. Choose the tools"),
+           el("div", [_choice("scope", key, title, note, selection.scope, f"scope-{key}")
+                      for key, (title, note) in TOOL_CHOICES.items()], class_="choices")),
         el("div", el("button", "Run in stub mode", type="submit", class_="primary"),
            el("span", "Free, and takes under a second."), class_="submit"),
         method="post", action="/workspace/run", id="setup", class_="card setup")
@@ -256,6 +264,14 @@ def _origin(claim_id: str) -> Safe:
     return el("span", "Stub draft", class_="badge stub")
 
 
+def _counterfactual(note: dict) -> Safe:
+    skipped = note.get("rerun", {}).get("diagnostic_scope") == "full"
+    return el("div", el("h4", "What would make this claim ship?"), el("p", note["condition"]),
+              el("p", el("strong", "Skipped source. "), "To collect it, pick “Call every tool” in ",
+                 el("a", "the setup form", href="#setup"), " and run this claim again.", class_="hint")
+              if skipped else None, class_="counterfactual")
+
+
 def _card(claim: dict, report: dict, finding: Finding, written: dict[str, str]) -> Safe:
     outputs, rejected = report["tool_outputs"], "reason_code" in claim
     claim_id = claim["claim_id"] if rejected else claim["id"]
@@ -278,7 +294,7 @@ def _card(claim: dict, report: dict, finding: Finding, written: dict[str, str]) 
         if twins else None,
         [el("p", PLAIN_ENGLISH[claim["reason_code"]], class_="why"),
          el("p", "Verifier: ", claim["reason"], " ", el("code", claim["reason_code"]), class_="reason"),
-         detail] if rejected else
+         _counterfactual(claim["counterfactual"]), detail] if rejected else
         el("details", el("summary", f"{matched} matched the evidence"), detail, open=injected),
         class_=f"card claim {'rejected' if rejected else 'shipped'}{' is-injected' if injected else ''}")
 

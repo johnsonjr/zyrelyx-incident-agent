@@ -27,7 +27,8 @@ from .llm import LLMError, get_client
 from .pipeline import BASE_ALERT, run_incident
 from .routing import SCOPES
 from .scenarios import alert_for
-from .workspace import INJECTIONS, SCENARIOS, Selection, render_error, render_home, render_report_page
+from .workspace import (INJECTIONS, SCENARIOS, TOOL_CHOICES, Selection, render_error, render_home,
+                        render_report_page)
 
 _LOG = logging.getLogger(__name__)
 
@@ -155,13 +156,16 @@ def _parse_form(body: bytes) -> tuple[Selection, list[Claim]]:
     except ValueError as e:
         raise HTTPException(422, "The form could not be read.") from e
     form = dict(pairs)
-    if len(form) != len(pairs) or not form.keys() <= {"scenario", "inject", "claim_type"} | FIELDS:
+    if len(form) != len(pairs) or not form.keys() <= {"scenario", "inject", "claim_type", "scope"} | FIELDS:
         raise HTTPException(422, "The form has repeated or unknown fields.")
     scenario, inject = form.get("scenario"), form.get("inject")
     if scenario not in SCENARIOS or inject not in INJECTIONS:
         raise HTTPException(422, "Choose one of the listed scenarios and false-claim options.")
+    scope = form.get("scope", "adaptive")
+    if scope not in TOOL_CHOICES:
+        raise HTTPException(422, "Choose one of the listed tool options.")
     if inject != "custom":
-        return Selection(scenario, inject), FALSE_CLAIMS if inject == "preset" else []
+        return Selection(scenario, inject, scope=scope), FALSE_CLAIMS if inject == "preset" else []
     kind = form.get("claim_type")
     if kind not in TEMPLATES:
         raise HTTPException(422, "Choose one of the listed kinds of claim.")
@@ -170,7 +174,7 @@ def _parse_form(body: bytes) -> tuple[Selection, list[Claim]]:
     except KeyError as e:
         raise HTTPException(422, "Some fields for this kind of claim are missing.") from e
     values = {name: form[name] for name in FIELDS & form.keys()}
-    return Selection(scenario, inject, kind, values), [claim]
+    return Selection(scenario, inject, kind, values, scope), [claim]
 
 
 async def _run_page(request: Request, prepare) -> HTMLResponse:
@@ -213,6 +217,7 @@ async def workspace_run(request: Request):
             raise HTTPException(415, "Send the workspace form as application/x-www-form-urlencoded.")
         selection, claims = _parse_form(await _read_body(request, _MAX_FORM))
         alert, inject, failure_point = alert_for(SCENARIOS[selection.scenario])
+        alert["diagnostic_scope"] = selection.scope
         return selection, alert, {"extra_claims": claims, "inject": inject,
                                   "failure_point": failure_point}
     return await _run_page(request, prepare)

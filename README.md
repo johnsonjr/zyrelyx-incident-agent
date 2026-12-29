@@ -37,6 +37,8 @@ write yourself. The results page shows:
 
 - each claim's claimed values beside the observed ones, with the reason for
   every rejection
+- what would have to be true for each rejected claim to ship, such as the
+  number, log line or deploy the evidence would need
 - the exact lines of captured evidence that decided it
 - each pipeline stage, with its timing and counts from that run
 
@@ -60,6 +62,11 @@ from the evidence.
   `routing_decisions` lists what ran, why it widened and why the rest were
   skipped, and the same record is saved on the `agent.diagnose` span. A claim
   that cites a skipped source is rejected as not collected.
+- Every entry in `claims_rejected` has a `counterfactual`: a plain `condition`,
+  the kind of `fix`, and, where they apply, a `corrected_claim` the verifier has
+  already accepted, the `evidence_needed`, or how to `rerun`. It tells a skipped
+  source apart from one that does not exist. Some causes are `not_provable`: the
+  verifier has no check that can confirm them.
 - Set `diagnostic_scope` in a JSON alert to override this: `full` calls every
   tool, and `health` calls only health and metrics.
 - Provider calls have an eight-second step budget. The pipeline defaults to a
