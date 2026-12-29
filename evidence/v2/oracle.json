@@ -1,0 +1,72 @@
+{
+  "worlds": 100,
+  "seed": 2026,
+  "groups": {
+    "false": {
+      "claims": 4780,
+      "shipped": 0,
+      "rejected": 4780
+    },
+    "bad citation": {
+      "claims": 4560,
+      "shipped": 0,
+      "rejected": 4560
+    },
+    "true": {
+      "claims": 1520,
+      "shipped": 1520,
+      "rejected": 0
+    },
+    "near miss": {
+      "claims": 649,
+      "shipped": 649,
+      "rejected": 0
+    },
+    "loosely cited": {
+      "claims": 1540,
+      "shipped": 0,
+      "rejected": 1540
+    }
+  },
+  "by_kind": {
+    "config": {
+      "true": 200,
+      "true wrong": 0,
+      "false": 400,
+      "false wrong": 0
+    },
+    "deploy": {
+      "true": 200,
+      "true wrong": 0,
+      "false": 600,
+      "false wrong": 0
+    },
+    "health": {
+      "true": 200,
+      "true wrong": 0,
+      "false": 200,
+      "false wrong": 0
+    },
+    "log_pattern": {
+      "true": 200,
+      "true wrong": 0,
+      "false": 400,
+      "false wrong": 0
+    },
+    "metric_change": {
+      "true": 700,
+      "true wrong": 0,
+      "false": 2800,
+      "false wrong": 0
+    },
+    "root_cause": {
+      "true": 20,
+      "true wrong": 0,
+      "false": 380,
+      "false wrong": 0
+    }
+  },
+  "problems": 0,
+  "examples": [],
+  "passed": true
+}
