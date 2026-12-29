@@ -57,6 +57,7 @@ app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), na
 
 _MAX_BODY = 8192
 _MAX_FORM = 16384
+_MAX_DEPTH = 20
 LIMITERS = run_limiters(database_path())
 _HHMM = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
@@ -105,6 +106,16 @@ async def _read_body(request: Request, limit: int) -> bytes:
     return bytes(body)
 
 
+def _nested_deeper_than(value, limit: int) -> bool:
+    level = [value]
+    for _ in range(limit):
+        level = [child for item in level if isinstance(item, (dict, list))
+                 for child in (item.values() if isinstance(item, dict) else item)]
+        if not level:
+            return False
+    return True
+
+
 async def _read_alert(request: Request) -> dict:
     body = await _read_body(request, _MAX_BODY)
     if not body:
@@ -115,6 +126,12 @@ async def _read_alert(request: Request) -> dict:
         raise HTTPException(422, "Alert must be a JSON object") from e
     if not isinstance(alert, dict):
         raise HTTPException(422, "Alert must be a JSON object")
+    if _nested_deeper_than(alert, _MAX_DEPTH):
+        raise HTTPException(422, "Alert is nested too deeply")
+    try:
+        json.dumps(alert, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError as e:  # half of a surrogate pair, which no reply could carry
+        raise HTTPException(422, "Alert text is not valid Unicode") from e
     for key in ("service", "severity", "signal", "source", "raw"):
         if key in alert and (not isinstance(alert[key], str) or len(alert[key]) > 2000):
             raise HTTPException(422, f"Invalid {key}")
