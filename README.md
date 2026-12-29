@@ -41,6 +41,22 @@ values and log lines that decided them. Or send all four incidents one identical
 alert, with `POST /run?incident=INC-001` to `INC-004`: each report names a different
 cause, the one its evidence supports.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    A["Alert"] --> T["Triage"] --> E["Routed tools"]
+    E -->|Summary| D["Draft claims"]
+    D --> V{"Check facts and citations"}
+    E -->|Full outputs| V
+    V -->|Pass| S["Verified findings"]
+    V -->|Fail| R["Rejection notes"]
+```
+
+Only triage and drafting can use a model. The public workspace uses the stub for
+both. Follow a run through the [architecture diagrams](docs/ARCHITECTURE.md)
+or explore [design decisions, tests and limits](docs/DESIGN.md).
+
 ## Links
 
 - **Live demo:** https://zyrelyx-demo.tailfd8ca3.ts.net. It is this repository's
