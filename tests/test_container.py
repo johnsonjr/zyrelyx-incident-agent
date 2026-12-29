@@ -98,6 +98,16 @@ def test_compose_serves_locally_restarts_and_keeps_traces():
     assert Path(service["environment"]["TRACE_DB_PATH"]).parent == Path("/data")
 
 
+def test_compose_caps_what_a_flood_can_use():
+    _, service = _service()
+    assert service["mem_limit"] == "512m" and service["cpus"] == "1.0"
+    # 40 worker threads, the server's own and the health check must all fit.
+    assert service["pids_limit"] == 64
+    assert service["tmpfs"] == ["/tmp:size=32m,noexec,nosuid"]
+    assert service["security_opt"] == ["no-new-privileges:true"]
+    assert "user" not in service and "privileged" not in service  # the image's UID 10001 stays
+
+
 def test_compose_and_image_share_one_healthcheck():
     _, service = _service()
     assert service["healthcheck"]["test"] == ["CMD", *_probe()]
