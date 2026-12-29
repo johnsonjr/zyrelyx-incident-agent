@@ -9,6 +9,6 @@
 **/*.pyc
 **/.env*
 **/.DS_Store
-**/*.db
+**/*.db*
 **/*.sqlite
 **/*.tmp
