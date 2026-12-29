@@ -46,19 +46,20 @@ docker compose exec -T app python - < scripts/smoke_check.py
 or a `.env` file for either, so a provider key on your Mac never reaches the
 container. The smoke check fails if either setting is wrong.
 
-## Traces
+## Traces and run limits
 
 The 50 most recent traces are stored in SQLite at `/data/traces.db`, on the
-`traces` volume. To see one survive a new container, copy a trace ID from the
-smoke check output:
+`traces` volume. Recent run counts are in `/data/rate_limits.db` beside it, so
+restarting doesn't reset the run limit. To see a trace survive a new container,
+copy its ID from the smoke check output:
 
 ```sh
 docker compose down && docker compose up --detach --wait
 curl -fsS http://127.0.0.1:8080/traces/TRACE_ID
 ```
 
-`docker compose down --volumes` deletes them. Only traces are stored, not the
-reports themselves.
+`docker compose down --volumes` deletes both files. Reports themselves are not
+stored.
 
 ## Share it with judges, Jan 1–8
 
@@ -101,8 +102,13 @@ cloudflared tunnel --url http://127.0.0.1:8080
 
 ## Limits and troubleshooting
 
-- **"Incident run capacity reached" (429):** all judges share 15 runs per minute
-  and two at a time. Wait a minute. The smoke check uses two runs.
+- **"Too many runs in the last minute" (429):** all judges share 120 runs per
+  minute. The page says how long to wait.
+- **"Other runs are still in progress" (429):** four runs are already going. Try
+  again in a few seconds.
+- **"The run limit could not be checked" (503):** something is holding
+  `/data/rate_limits.db`. Close any SQLite tool that has it open, then check
+  `docker compose logs app`.
 - **Port 8080 is in use:** change the first `8080` under `ports` in
   `compose.yaml`, then use the new port for the smoke check and tunnel.
 - **Marked unhealthy:** run `docker compose ps` and `docker compose logs app`.

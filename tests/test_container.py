@@ -76,6 +76,11 @@ def test_build_context_lists_only_what_the_image_copies():
     assert {"**/__pycache__", "**/.env*"} <= set(rules[last_allowed + 1:])
 
 
+def test_local_env_files_stay_out_of_uploads_and_commits():
+    for name in (".gcloudignore", ".gitignore"):
+        assert {".env", ".env.*"} <= set((ROOT / name).read_text().splitlines()), name
+
+
 def test_compose_fixes_the_stub_and_passes_nothing_from_the_host():
     _, service = _service()
     assert service["environment"] == {"LLM_PROVIDER": "stub", "TRACE_DB_PATH": "/data/traces.db"}
@@ -90,6 +95,7 @@ def test_compose_serves_locally_restarts_and_keeps_traces():
     assert service["volumes"] == ["traces:/data"] and "traces" in config["volumes"]
     assert service["read_only"] is True and service["cap_drop"] == ["ALL"]
     assert "platform" not in service
+    assert Path(service["environment"]["TRACE_DB_PATH"]).parent == Path("/data")
 
 
 def test_compose_and_image_share_one_healthcheck():
@@ -125,7 +131,6 @@ def live():
 
 @pytest.fixture(autouse=True)
 def clean_server(monkeypatch):
-    server._RUN_STARTS.clear()
     monkeypatch.delenv("RUN_API_TOKEN", raising=False)
     monkeypatch.setenv("LLM_PROVIDER", "stub")
 

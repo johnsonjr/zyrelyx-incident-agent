@@ -18,8 +18,8 @@ To host the demo for free on a Mac instead, see
 ```
 
 The script deploys the public stub demo with up to two Cloud Run instances.
-It sets `LLM_PROVIDER=stub`. The rate and concurrency limits apply to each
-server process. After deployment, verify `GET /health`, run `POST /run` and
+It sets `LLM_PROVIDER=stub`. Run limits apply to each instance
+separately. After deployment, verify `GET /health`, run `POST /run` and
 inspect the corresponding trace through `GET /traces/{id}`. Verify the
 published URL from a fresh session before adding it to Devpost.
 
@@ -37,9 +37,10 @@ Direct Anthropic defaults to `claude-haiku-5-5`. OpenRouter defaults to
 `anthropic/claude-haiku-4.5`. Set `LLM_MODEL` to override the relevant default.
 
 Trace reads are public on the demo deployment. Use synthetic alerts and
-telemetry. The image stores traces in `/data/traces.db`, which on Cloud Run is
-lost when the instance stops. Mount persistent storage that supports SQLite at
-`/data` if restart retention is required.
+telemetry. The image stores traces and run counts in `/data`, which on Cloud Run
+is lost when the instance stops. The files use SQLite WAL mode, which needs a
+local disk: the app refuses to start if `/data` can't support it, and network
+file shares are not safe for it.
 
 ## Judging week option (Dec 8–12)
 

@@ -21,11 +21,6 @@ ROOT = Path(__file__).parent.parent
 XSS = '"><script>alert(1)</script><img src=x onerror=alert(1)>'
 
 
-@pytest.fixture(autouse=True)
-def fresh_rate_limit():
-    server._RUN_STARTS.clear()
-
-
 class _Page(HTMLParser):
     """Text of each claim card by claim id, plus every tag and attribute seen."""
 
@@ -197,10 +192,11 @@ def test_bad_bodies_are_refused():
 
 def test_limits_and_token_apply_to_the_workspace(monkeypatch):
     form = {"scenario": "s01", "inject": "none"}
-    for _ in range(server._MAX_RUNS_PER_MINUTE):
+    monkeypatch.setattr(server.LIMITERS["stub"], "per_minute", 3)
+    for _ in range(3):
         assert client.post("/workspace/run", data=form).status_code == 200
     limited = client.post("/workspace/run", data=form)
-    assert limited.status_code == 429 and limited.headers["retry-after"] == "60"
+    assert limited.status_code == 429 and limited.headers["retry-after"] in ("59", "60")
     assert "That run did not start" in limited.text
     monkeypatch.setenv("RUN_API_TOKEN", "example")
     denied = client.post("/workspace/run", data=form)

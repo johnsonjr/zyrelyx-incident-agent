@@ -9,32 +9,37 @@ import logging
 import os
 import sqlite3
 import threading
-from collections import OrderedDict
-from contextlib import closing
 
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, SpanExportResult
 
+from .storage import Database
+
 _MAX_TRACES = 50
+_RETRY_S = 5
 _LOG = logging.getLogger(__name__)
 
 
 class _Store(SpanExporter):
+    """Completed incident runs. With a database, `traces` holds only the runs
+    not saved yet: a failed save stays readable there and is tried again."""
+
     def __init__(self, path: str | None = None):
-        self.path = path
-        if path:
-            with closing(sqlite3.connect(path)) as db, db:
-                db.execute("CREATE TABLE IF NOT EXISTS incident_traces ("
-                           "trace_id TEXT PRIMARY KEY, completed_ns INTEGER, spans TEXT)")
-        self.traces: "OrderedDict[str, list[dict]]" = OrderedDict()
+        self.database = Database(path, (
+            "CREATE TABLE IF NOT EXISTS incident_traces ("
+            "trace_id TEXT PRIMARY KEY, completed_ns INTEGER, spans TEXT)")) if path else None
+        self.open: dict[str, list[dict]] = {}
+        self.traces: dict[str, tuple[int, list[dict]]] = {}
         self.lock = threading.Lock()
+        self.retry: threading.Timer | None = None
 
     def export(self, spans) -> SpanExportResult:
+        completed = False
         with self.lock:
             for s in spans:
                 tid = format(s.context.trace_id, "032x")
-                entry = {
+                self.open.setdefault(tid, []).append({
                     "name": s.name,
                     "span_id": format(s.context.span_id, "016x"),
                     "parent_id": format(s.parent.span_id, "016x") if s.parent else None,
@@ -44,50 +49,78 @@ class _Store(SpanExporter):
                     "attributes": dict(s.attributes or {}),
                     "events": [{"name": e.name, "attributes": dict(e.attributes or {})}
                                for e in s.events],
-                }
-                self.traces.setdefault(tid, []).append(entry)
-                self.traces.move_to_end(tid)
-                if self.path and s.name == "incident.run":
-                    try:
-                        self._save(tid, s.end_time, self.traces[tid])
-                    except sqlite3.Error:
-                        _LOG.exception("Unable to persist incident trace %s", tid)
+                })
+                if s.name == "incident.run":
+                    self.traces[tid] = (s.end_time, self.open.pop(tid))
+                    completed = True
+                elif s.parent is None or s.parent.is_remote:
+                    del self.open[tid]  # the web framework's own spans, not a run
             while len(self.traces) > _MAX_TRACES:
-                self.traces.popitem(last=False)
-        return SpanExportResult.SUCCESS
+                self.traces.pop(next(iter(self.traces)))
+        saved = self.save() if completed else True
+        return SpanExportResult.SUCCESS if saved else SpanExportResult.FAILURE
 
-    def _save(self, trace_id: str, completed_ns: int, spans: list[dict]):
-        with closing(sqlite3.connect(self.path, timeout=0.25)) as db, db:
-            db.execute("INSERT OR REPLACE INTO incident_traces VALUES (?, ?, ?)",
-                       (trace_id, completed_ns, json.dumps(spans)))
-            db.execute("DELETE FROM incident_traces WHERE trace_id IN ("
-                       "SELECT trace_id FROM incident_traces ORDER BY completed_ns DESC, trace_id "
-                       "LIMIT -1 OFFSET ?)", (_MAX_TRACES,))
+    def save(self) -> bool:
+        """Write every unsaved run. On failure they stay in memory for a retry."""
+        with self.lock:
+            unsaved = dict(self.traces)
+        if self.database is None or not unsaved:
+            return True
+        try:
+            with self.database.write() as db:
+                db.executemany("INSERT OR REPLACE INTO incident_traces VALUES (?, ?, ?)",
+                               [(tid, ended, json.dumps(spans))
+                                for tid, (ended, spans) in unsaved.items()])
+                db.execute("DELETE FROM incident_traces WHERE trace_id IN ("
+                           "SELECT trace_id FROM incident_traces ORDER BY completed_ns DESC, trace_id "
+                           "LIMIT -1 OFFSET ?)", (_MAX_TRACES,))
+        except sqlite3.Error:
+            _LOG.exception("Could not save %d incident trace(s); kept in memory, retrying in %d s",
+                           len(unsaved), _RETRY_S)
+            self._retry_later()
+            return False
+        with self.lock:
+            for tid, entry in unsaved.items():
+                if self.traces.get(tid) is entry:
+                    del self.traces[tid]
+        return True
+
+    def _retry_later(self):
+        def retry():
+            with self.lock:
+                self.retry = None
+            self.save()
+
+        with self.lock:
+            if self.retry is None:
+                self.retry = threading.Timer(_RETRY_S, retry)
+                self.retry.daemon = True
+                self.retry.start()
 
     def recent(self) -> list[tuple[str, list[dict]]]:
         with self.lock:
-            if self.path:
-                with closing(sqlite3.connect(self.path, timeout=0.25)) as db:
-                    return [(tid, json.loads(spans)) for tid, spans in db.execute(
-                        "SELECT trace_id, spans FROM incident_traces "
-                        "ORDER BY completed_ns DESC, trace_id")]
-            return [(tid, spans.copy()) for tid, spans in reversed(self.traces.items())
-                    if any(span["name"] == "incident.run" for span in spans)]
+            found = dict(self.traces)
+        if self.database is not None:
+            with self.database.read() as db:
+                for tid, ended, spans in db.execute("SELECT * FROM incident_traces"):
+                    found.setdefault(tid, (ended, json.loads(spans)))
+        newest = sorted(found.items(), key=lambda item: item[1][0], reverse=True)
+        return [(tid, spans) for tid, (_, spans) in newest[:_MAX_TRACES]]
 
     def get(self, trace_id: str) -> list[dict] | None:
         with self.lock:
-            if self.path:
-                with closing(sqlite3.connect(self.path, timeout=0.25)) as db:
-                    row = db.execute("SELECT spans FROM incident_traces WHERE trace_id = ?",
-                                     (trace_id,)).fetchone()
-                return json.loads(row[0]) if row else None
-            spans = self.traces.get(trace_id)
-            if spans and any(span["name"] == "incident.run" for span in spans):
-                return spans.copy()
+            if trace_id in self.traces:
+                return self.traces[trace_id][1]
+        if self.database is None:
             return None
+        with self.database.read() as db:
+            row = db.execute("SELECT spans FROM incident_traces WHERE trace_id = ?",
+                             (trace_id,)).fetchone()
+        return json.loads(row[0]) if row else None
 
     def shutdown(self):
-        pass
+        """Last chance to save before the process ends."""
+        self.save()
 
 
 STORE = _Store(os.environ.get("TRACE_DB_PATH"))

@@ -4,13 +4,13 @@ from __future__ import annotations
 import asyncio
 import hmac
 import json
+import logging
 import math
 import os
 import re
-import time
-from collections import deque
+import sqlite3
+from contextlib import asynccontextmanager
 from pathlib import Path
-from threading import Lock
 from urllib.parse import parse_qsl
 
 from fastapi import FastAPI, HTTPException, Request
@@ -22,21 +22,27 @@ from starlette.concurrency import run_in_threadpool
 
 from .agents import Claim
 from .demo import FALSE_CLAIMS, FIELDS, TEMPLATES, custom_claim
+from .limits import LimitReached, database_path, run_limiters
 from .llm import LLMError, get_client
 from .pipeline import BASE_ALERT, DIAGNOSTIC_SCOPES, run_incident
 from .scenarios import alert_for
 from .workspace import INJECTIONS, SCENARIOS, Selection, render_error, render_home, render_report_page
 
-app = FastAPI(title="Verified Incident Response")
+_LOG = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def _lifespan(_):
+    yield
+    tracing.STORE.shutdown()
+
+
+app = FastAPI(title="Verified Incident Response", lifespan=_lifespan)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
 _MAX_BODY = 8192
 _MAX_FORM = 16384
-_MAX_RUNS_PER_MINUTE = 15
-_MAX_ACTIVE = 2
-_RUN_LOCK = Lock()
-_RUN_STARTS: deque[float] = deque()
-_active_runs = 0
+LIMITERS = run_limiters(database_path())
 _HHMM = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
 
@@ -114,22 +120,18 @@ async def _read_alert(request: Request) -> dict:
 
 
 def _run_guarded(alert: dict, provider: str, **options) -> dict:
-    global _active_runs
-    with _RUN_LOCK:
-        now = time.monotonic()
-        while _RUN_STARTS and _RUN_STARTS[0] <= now - 60:
-            _RUN_STARTS.popleft()
-        if _active_runs >= _MAX_ACTIVE or len(_RUN_STARTS) >= _MAX_RUNS_PER_MINUTE:
-            raise HTTPException(429, "Incident run capacity reached", headers={"Retry-After": "60"})
-        _RUN_STARTS.append(now)
-        _active_runs += 1
+    limiter = LIMITERS["stub" if provider == "stub" else "live"]
     try:
-        return run_incident(alert, client=get_client(provider), **options)
+        with limiter.slot():
+            return run_incident(alert, client=get_client(provider), **options)
+    except LimitReached as e:
+        raise HTTPException(429, str(e), headers={"Retry-After": str(e.retry_after)}) from e
+    except sqlite3.Error as e:
+        _LOG.exception("Run refused: the run limit could not be checked")
+        raise HTTPException(503, "The run limit could not be checked. Try again in a few seconds.",
+                            headers={"Retry-After": "5"}) from e
     except LLMError as e:
         raise HTTPException(503, "Incident provider unavailable") from e
-    finally:
-        with _RUN_LOCK:
-            _active_runs -= 1
 
 
 def _check_demo_token(request: Request):
@@ -179,7 +181,12 @@ async def _run_page(request: Request, prepare) -> HTMLResponse:
         report = await run_in_threadpool(_run_guarded, alert, "stub", **options)
     except HTTPException as e:
         return _html(render_error(e.status_code, e.detail), e.status_code, e.headers)
-    return _html(render_report_page(report, selection, tracing.get_trace(report["trace_id"]),
+    try:
+        trace = await run_in_threadpool(tracing.get_trace, report["trace_id"])
+    except sqlite3.Error:
+        _LOG.exception("Could not read trace %s", report["trace_id"])
+        trace = None
+    return _html(render_report_page(report, selection, trace,
                                     {claim.id: claim.text for claim in claims}))
 
 
@@ -226,6 +233,13 @@ async def run(request: Request):
         raise HTTPException(401, "Valid run token required", headers={"WWW-Authenticate": "Bearer"})
     alert = await _read_alert(request)
     return await run_in_threadpool(_run_guarded, alert, provider)
+
+
+@app.exception_handler(sqlite3.Error)
+def storage_unavailable(_, error: sqlite3.Error):
+    _LOG.error("Trace storage could not be read", exc_info=error)
+    return JSONResponse({"error": "trace storage unavailable"}, status_code=503,
+                        headers={"Retry-After": "5"})
 
 
 @app.get("/traces")

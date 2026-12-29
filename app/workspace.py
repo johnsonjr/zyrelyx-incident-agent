@@ -318,7 +318,7 @@ def _stage(stage: dict, report: dict) -> Safe:
 
 def _trace(trace: dict | None, trace_id: str) -> Safe:
     if trace is None:
-        return el("p", f"Trace {trace_id} is no longer retained.", class_="muted")
+        return el("p", f"Trace {trace_id} could not be loaded.", class_="muted")
     # The web framework may add its own spans; show this run and what it called.
     root = max((s for s in trace["spans"] if s["name"] == "incident.run"), key=lambda s: s["start_ns"])
     spans, included = [], {root["span_id"]}

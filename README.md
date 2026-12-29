@@ -60,12 +60,19 @@ from the evidence.
   20-second incident budget for provider waits and tool retries, followed by
   local verification and rendering. Provider failures and tool retries appear in
   `degraded_mode`.
-- `POST /run` limits requests to two active runs and 15 starts per minute per
-  process. Live inference requires a configured `RUN_API_TOKEN` and an
+- Stub runs are limited to 120 starts per minute and 4 at once, shared by all
+  visitors. Live runs have their own limit of 15 and 2. Over the limit, the
+  server returns 429 with `Retry-After`. Starts are counted in SQLite, at
+  `RATE_LIMIT_DB_PATH` or `rate_limits.db` beside the trace database, so
+  restarts don't reset them. The limit on runs at once is per process. If the
+  count can't be checked, no run starts.
+- Live inference requires a configured `RUN_API_TOKEN` and an
   `Authorization: Bearer <token>` header. Stub runs stay public by default.
 - Trace retention is limited to 50 recent traces. Set `TRACE_DB_PATH` to a
   writable SQLite path on persistent storage to retain completed traces across
-  restarts.
+  restarts. If the database is locked, the trace stays in memory and is saved
+  once the lock clears. Without these paths, traces and limits last only as long
+  as the process.
 
 ## Setup
 

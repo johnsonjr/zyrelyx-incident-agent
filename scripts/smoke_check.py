@@ -5,7 +5,7 @@
 
 Exits 0 only if every check passes. It sends no token, so a server that needs
 one, or that would call a paid provider, fails here without running anything.
-Uses two of the server's 15 runs per minute. Needs only the standard library.
+Uses two of the server's 120 runs per minute. Needs only the standard library.
 """
 from __future__ import annotations
 
