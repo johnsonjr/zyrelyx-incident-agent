@@ -222,7 +222,7 @@ def main():
     print(suite_line)
     print(json.dumps({**data["metrics"], **data["guards"]}, indent=2))
     print(f"Failed scenarios: {', '.join(data['failed_scenarios']) or 'none'}")
-    print("ALL PASS" if data["all_pass"] else "SOME FAILED")
+    print("ALL THRESHOLDS MET" if data["all_pass"] else "BELOW THRESHOLD")
 
     return 0 if data["all_pass"] else 1
 
