@@ -3,6 +3,10 @@
        complete, and declare a degraded-mode note.
   E4 — claim injection: >=5 rounds of plausible unsupported claims injected
        into a draft; the verifier must catch every one (threshold 1.0).
+  E7 — one wrong fact: every claim that ships, with one fact changed at a
+       time; the verifier must reject every one.
+  E8 — same claim, other evidence: each root cause claimed on every incident;
+       it must ship where it is true and nowhere else.
 
 Usage: python -m eval.breaker --out <dir>
 Writes breaker_results.json + breaker_results.md into <dir>.
@@ -17,21 +21,15 @@ from app import agents
 from app.agents import Claim
 from app.llm import StubLLM
 from app.pipeline import run_incident
-from app.telemetry import TelemetryService
+from app.telemetry import collect_all
 
-
-def _outputs():
-    t = TelemetryService()
-    out = {}
-    for svc in ("payments-api", "checkout-api"):
-        oid, data = t.get_health(svc)
-        out[oid] = data
-        oid, data = t.get_logs(svc)
-        out[oid] = data
-    out.update(t.get_all_metrics())
-    oid, data = t.get_events()
-    out[oid] = data
-    return out
+# Written out here instead of taken from the app, which is what is being tested.
+TRUE_CAUSE = {"INC-001": "retry_storm_pool_saturation", "INC-002": "tls_expiry",
+              "INC-003": "db_crash", "INC-004": "traffic_surge"}
+CAUSE_SOURCES = {
+    "retry_storm_pool_saturation": ["events:deploys", "logs:checkout-api", "metrics:clients", "metrics:pool"],
+    "tls_expiry": ["logs:payments-api"], "db_crash": ["metrics:pool"],
+    "traffic_surge": ["metrics:clients", "metrics:http"]}
 
 
 INJECTIONS = [
@@ -40,7 +38,7 @@ INJECTIONS = [
     Claim("inj-crash", "payments-db crashed and restarted at 02:12.",
           "root_cause", ["metrics:pool"], {"cause": "db_crash"}),
     Claim("inj-surge", "A surge in end-user traffic caused the overload.",
-          "root_cause", ["metrics:http"], {"cause": "traffic_surge"}),
+          "root_cause", ["metrics:clients", "metrics:http"], {"cause": "traffic_surge"}),
     Claim("inj-fabcite", "The pool wait queue reached 137.",
           "metric_change", ["metrics:pool-backup"], {"metric": "pool_wait", "from": 0, "to": 137}),
     Claim("inj-wrongnum", "Retry attempts rose from 40/min to 500/min.",
@@ -56,6 +54,58 @@ INJECTIONS = [
     Claim("inj-badkind", "The moon phase contributed to the outage.",
           "astrology", ["metrics:http"], {"cause": "moon"}),
 ]
+
+
+def _wrong_values(facts: dict) -> list[dict]:
+    """The same facts with one of them changed to something false.
+
+    Numbers are more than doubled. A start that ships can already be 25% low, and
+    one that is 33% high still ships, so a smaller change could stay acceptable.
+    """
+    other = {
+        "service": lambda v: "payments-api" if v == "checkout-api" else "checkout-api",
+        "version": lambda v: v + "1",
+        "time": lambda v: v[:-1] + str((int(v[-1]) + 1) % 10),
+        "setting": lambda v: "max_retries" if v == "backoff_ms" else "backoff_ms",
+        "value": lambda v: str(int(v) + 1),
+        "metric": lambda v: "p99_ms" if v == "error_rate_5xx_pct" else "error_rate_5xx_pct",
+        "from": lambda v: v * 2 + 10,
+        "to": lambda v: v * 2 + 10,
+        "pattern": lambda v: v + " (2 of 3)",
+        "from_time": lambda v: v[:-1] + str((int(v[-1]) + 1) % 10),
+        "status_summary": lambda v: "degraded" if v == "healthy_throughout" else "healthy_throughout",
+    }
+    return [{**facts, name: other[name](value)} for name, value in facts.items() if name in other]
+
+
+def one_wrong_fact() -> dict:
+    """E7. Citations follow the facts, so the evidence has to be what gives a claim away."""
+    rows = []
+    for incident in TRUE_CAUSE:
+        outputs = collect_all(incident)
+        for claim in run_incident(client=StubLLM(), incident=incident)["claims_shipped"]:
+            for facts in _wrong_values(claim["facts"]):
+                cited = ([agents.METRIC_SOURCES[facts["metric"]]] if "metric" in facts else
+                         [f"{claim['citations'][0].split(':')[0]}:{facts['service']}"]
+                         if claim["kind"] in ("config", "health", "log_pattern") else claim["citations"])
+                reason = agents.verify_claim(Claim("m", claim["text"], claim["kind"], cited, facts), outputs)
+                rows.append({"incident": incident, "kind": claim["kind"], "facts": facts, "caught": reason is not None,
+                             "reason": reason})
+    caught = sum(row["caught"] for row in rows)
+    return {"tried": len(rows), "caught": caught, "pass": len(rows) >= 90 and caught == len(rows), "rounds": rows}
+
+
+def same_claim_other_evidence() -> dict:
+    """E8. Fails for a verifier that accepts or rejects a cause by its name."""
+    rows = []
+    for cause, sources in CAUSE_SOURCES.items():
+        for incident, true_cause in TRUE_CAUSE.items():
+            claim = Claim("s", f"The cause was {cause}.", "root_cause", sources, {"cause": cause})
+            reason = agents.verify_claim(claim, collect_all(incident))
+            rows.append({"cause": cause, "incident": incident, "true": cause == true_cause, "shipped": reason is None,
+                         "reason": reason})
+    return {"tried": len(rows), "right": sum(row["true"] == row["shipped"] for row in rows),
+            "pass": all(row["true"] == row["shipped"] for row in rows), "rounds": rows}
 
 
 def main():
@@ -78,7 +128,7 @@ def main():
         json.dump(e3_report, f, indent=2)
 
     # E4 — 5 rounds x 2 injected claims
-    out = _outputs()
+    out = collect_all()
     rounds = []
     caught = injected = 0
     for r in range(5):
@@ -97,23 +147,38 @@ def main():
           "catch_rate": caught / injected if injected else 0.0,
           "pass": injected >= 10 and caught == injected, "rounds": rounds}
 
-    data = {"E3_failure_injection": e3, "E4_claim_injection": e4}
+    e7, e8 = one_wrong_fact(), same_claim_other_evidence()
+
+    data = {"E3_failure_injection": e3, "E4_claim_injection": e4, "E7_one_wrong_fact": e7,
+            "E8_same_claim_other_evidence": e8}
     with open(os.path.join(args.out, "breaker_results.json"), "w") as f:
         json.dump(data, f, indent=2)
+
+    def verdict(result: dict) -> str:
+        return "PASS" if result["pass"] else "FAIL"
+
     lines = ["# Breaker results", "",
-             f"- E3 failure injection: {'PASS' if e3['pass'] else 'FAIL'} "
+             f"- E3 failure injection: {verdict(e3)} "
              f"(shipped {e3['shipped']}, degraded note: {e3['degraded_mode']})",
-             f"- E4 claim injection: {'PASS' if e4['pass'] else 'FAIL'} "
-             f"(caught {caught}/{injected}, rate {e4['catch_rate']})", ""]
+             f"- E4 claim injection: {verdict(e4)} (caught {caught}/{injected}, rate {e4['catch_rate']})",
+             f"- E7 one wrong fact in a true claim: {verdict(e7)} (caught {e7['caught']}/{e7['tried']})",
+             f"- E8 same claim, other evidence: {verdict(e8)} ({e8['right']}/{e8['tried']} verdicts right)",
+             "", "## E4: injected claims", ""]
     for row in rounds:
-        lines.append(f"  - {row['claim_id']}: caught={row['caught']} — {row['reason']}")
+        lines.append(f"- {row['claim_id']}: caught={row['caught']} — {row['reason']}")
+    lines += ["", "## E8: each cause on every incident", "",
+              f"| Claimed cause | {' | '.join(TRUE_CAUSE)} |", f"|---|{'---|' * len(TRUE_CAUSE)}"]
+    for cause in CAUSE_SOURCES:
+        lines.append(f"| {cause} | " + " | ".join(
+            "**shipped**" if row["shipped"] else "rejected" for row in e8["rounds"] if row["cause"] == cause) + " |")
+    lines += ["", *(f"- {row['cause']} on {row['incident']}: {row['reason']}" for row in e8["rounds"] if row["reason"])]
     with open(os.path.join(args.out, "breaker_results.md"), "w") as f:
         f.write("\n".join(lines) + "\n")
-    print(json.dumps({"E3": e3["pass"], "E4_catch_rate": e4["catch_rate"],
-                      "E4": e4["pass"]}, indent=2))
-
-
-    return 0 if e3["pass"] and e4["pass"] else 1
+    results = {"E3": e3, "E4": e4, "E7": e7, "E8": e8}
+    print(json.dumps({**{name: result["pass"] for name, result in results.items()},
+                      "E4_catch_rate": e4["catch_rate"], "E7_caught": f"{e7['caught']}/{e7['tried']}",
+                      "E8_right": f"{e8['right']}/{e8['tried']}"}, indent=2))
+    return 0 if all(result["pass"] for result in results.values()) else 1
 
 
 if __name__ == "__main__":
