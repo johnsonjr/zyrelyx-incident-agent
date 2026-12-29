@@ -246,6 +246,27 @@ def test_changed_results_fail_the_check(evaluate, openrouter, tmp_path, capsys, 
     assert problem in capsys.readouterr().out and len(openrouter.sent) == sent
 
 
+def test_a_call_without_a_reply_that_the_ledger_lost_fails_the_check(evaluate, openrouter, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(live_run, "CALL_SECONDS", 0.1)
+    openrouter.before = lambda body: time.sleep(0.4 if len(openrouter.sent) == 1 else 0)
+    evaluate("--scenarios", "s01", "--models", SOL, code=1)
+    time.sleep(0.5)
+    assert result(tmp_path, SOL)["scenarios"][0]["calls"][0]["basis"].startswith("no reply yet")
+    (tmp_path / "ledger.jsonl").write_text("")
+    capsys.readouterr()
+    assert live_run.main(["--check", "--out", str(tmp_path)]) == 1
+    assert "s01: call 1 does not match the ledger" in capsys.readouterr().out
+
+
+def test_a_ledger_that_was_cut_short_fails_the_check(evaluate, tmp_path, capsys):
+    evaluate("--scenarios", "s01", "--models", SOL)
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text(ledger.read_text()[:-20])
+    capsys.readouterr()
+    assert live_run.main(["--check", "--out", str(tmp_path)]) == 1
+    assert "ledger.jsonl is damaged at line 4" in capsys.readouterr().out
+
+
 def test_malformed_claims_do_not_fail_the_check(evaluate, openrouter, tmp_path, capsys):
     openrouter.edit = lambda claims, body: [
         TLS, {**TLS, "text": "x" * 2000}, {**TLS, "citations": "logs:payments-api"}, {**TLS, "facts": {"cause": ["tls_expiry"]}}]

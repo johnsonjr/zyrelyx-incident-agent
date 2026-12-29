@@ -14,6 +14,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import math
 import os
 import subprocess
 from collections import Counter
@@ -319,7 +320,10 @@ def _recheck(row: dict, scenario: dict) -> list[str]:
 def check(out: Path) -> list[str]:
     """What is wrong with the saved results in a folder. Needs no key and no network."""
     saved = json.loads((out / "comparison.json").read_text(encoding="utf-8"))
-    ledger = Ledger(out / "ledger.jsonl", saved["budget_usd"])
+    try:
+        ledger = Ledger(out / "ledger.jsonl", saved["budget_usd"])
+    except ValueError as error:
+        return [str(error)]
     billed = {call["call"]: call for call in ledger.since(0)}
     suite = {entry["scenario"]["id"]: entry["scenario"] for entry in load_suite(SUITE)}
     problems = [] if ledger.spent <= ledger.budget else [f"${ledger.spent:.4f} was counted, over the ${ledger.budget:.2f} budget"]
@@ -329,7 +333,7 @@ def check(out: Path) -> list[str]:
         for row in rows:
             found = _recheck(row, suite[row["id"]]) if row["live"] else []
             for call in row["calls"]:
-                entry = billed.get(call["call"], {"counted_usd": None})
+                entry = billed.get(call["call"], {"counted_usd": math.inf})
                 same_cost = entry["counted_usd"] == call["cost_usd"] or (  # it can have ended for less since
                     call["basis"] == _NO_REPLY_YET and entry["counted_usd"] < call["cost_usd"])
                 if (entry.get("model"), entry.get("scenario")) != (name, row["id"]) or not same_cost:
