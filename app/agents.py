@@ -39,8 +39,9 @@ FACT_FIELDS = {
     "root_cause": {"cause"},
 }
 
-# Output limits. Models that reason spend part of them before they answer.
-TRIAGE_TOKENS, DRAFT_TOKENS = 1000, 3000
+# Output limits. Models that reason spend part of them before they answer, and
+# OpenRouter gives some models at least 1,024 tokens for that.
+TRIAGE_TOKENS, DRAFT_TOKENS = 1500, 4000
 
 TRIAGE_SYSTEM = (
     "TRIAGE agent for an incident-response system. Reply with JSON only: "

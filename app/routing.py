@@ -3,8 +3,9 @@
 The alert picks a small first set of tools. Each result is then checked for
 signs that point elsewhere, and every sign calls the tools that would explain
 it. If nothing looks wrong, the alerted service's own health is checked before
-the run says so. When nothing new is called for, the rest are skipped. All of it is deterministic, so a model can suggest where to start but cannot
-decide what evidence gets left out.
+the run says so. When nothing new is called for, the rest are skipped. All of it
+is deterministic, so a model can suggest where to start but cannot decide what
+evidence gets left out.
 """
 from __future__ import annotations
 

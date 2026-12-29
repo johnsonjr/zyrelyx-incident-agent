@@ -110,18 +110,13 @@ class OpenRouterLLM(LLMClient):
             raise LLMError("OPENROUTER_API_KEY is not set")
 
     def complete_json(self, system: str, user: str, max_tokens: int = 1500) -> tuple[dict, Usage]:
-        body = json.dumps({
+        d = self._send({
             "model": self.model,
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": user}],
             "max_tokens": max_tokens,
             **self.request_options,
-        }).encode()
-        req = urllib.request.Request(
-            "https://openrouter.ai/api/v1/chat/completions", data=body,
-            headers={"Authorization": f"Bearer {self.key}",
-                     "Content-Type": "application/json"})
-        d = _response_body(req, self.name, self.timeout)
+        })
         usage = None
         try:
             if u := d.get("usage"):
@@ -134,6 +129,14 @@ class OpenRouterLLM(LLMClient):
             raise LLMError(str(e), usage) from e
         except (AttributeError, KeyError, IndexError, TypeError) as e:
             raise LLMError("invalid OpenRouter response envelope", usage) from e
+
+    def _send(self, body: dict) -> dict:
+        """Every request goes through here. The live evaluation meters it (eval/spend.py)."""
+        req = urllib.request.Request(
+            "https://openrouter.ai/api/v1/chat/completions", data=json.dumps(body).encode(),
+            headers={"Authorization": f"Bearer {self.key}",
+                     "Content-Type": "application/json"})
+        return _response_body(req, self.name, self.timeout)
 
 
 # ---------------------------------------------------------------- anthropic
