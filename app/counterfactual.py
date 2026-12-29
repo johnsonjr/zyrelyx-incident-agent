@@ -6,16 +6,17 @@ verifier has accepted it against this run's own evidence.
 """
 from __future__ import annotations
 
+import itertools
 import logging
 import math
 import re
 
 from . import agents
-from .evidence import CAUSES, explain, number
-from .telemetry import DAY, TelemetryService
+from .causes import RULES, SPLIT, Change, apply_changes, number
+from .incidents import DAY
+from .telemetry import TelemetryService
 
 _LOG = logging.getLogger(__name__)
-SPLIT = "02:08"  # where the verifier divides "before" from "during"
 _KINDS = ", ".join(agents.FACT_FIELDS)
 _FORMATS = {
     "service": "checkout-api or payments-api",
@@ -29,21 +30,17 @@ _FORMATS = {
     "to": "a number from 0 to 1e12",
     "pattern": "text of 1 to 160 characters with no spaces at either end",
     "status_summary": "healthy_throughout or degraded",
-    "cause": f"one of {', '.join(CAUSES)}",
+    "cause": f"one of {', '.join(RULES)}",
 }
 # Well-formed facts, to test one claimed value at a time against the verifier.
 _VALID = {
     "deploy": {"service": "checkout-api", "version": "v2.14.0", "time": "02:07:41"},
     "config": {"service": "checkout-api", "setting": "backoff_ms", "value": "0"},
     "metric_change": {"metric": "pool_active", "from": 12, "to": 40},
+    "within_limit": {"metric": "p99_ms"},
     "log_pattern": {"service": "checkout-api", "pattern": "deploy", "from_time": "02:07"},
     "health": {"service": "checkout-api", "status_summary": "degraded"},
     "root_cause": {"cause": agents.ROOT_CAUSE},
-}
-_PROOF = {
-    "tls_expiry": "An expired certificate would show as a log line saying it had already expired.",
-    "db_crash": "A database crash would show as database readings that stop or restart.",
-    "traffic_surge": "A traffic surge would show as request volume climbing along with the errors.",
 }
 
 
@@ -52,8 +49,8 @@ def counterfactual(claim: dict, outputs: dict, routing: dict, window=None) -> di
 
     `fix` says what kind of change is needed: change_claim, repair_claim (its
     form is wrong), collect_evidence, different_evidence (the telemetry would
-    have to say something else) or not_provable (the verifier has no check that
-    can confirm it).
+    have to say something else) or not_provable (the claim names a cause the
+    verifier has no rule for).
     """
     note = _Note(outputs, routing, window)
     try:
@@ -143,7 +140,9 @@ class _Note:
             return {**form, "condition": " ".join([*parts, form["condition"]])}
         needed = sorted(agents._required_sources(kind, facts))
         if not needed:
-            return self._no_check(facts["cause"], parts)
+            supported = self._supported_cause()
+            return _note("not_provable", " ".join([*parts, "The verifier has no rule for this cause, so no evidence "
+                         "could confirm it.", *self._also(supported)]), corrected_claim=supported)
         if code == "unknown_evidence" and set(cited) == set(needed):
             return self._uncaptured(claim, parts)
 
@@ -155,7 +154,8 @@ class _Note:
         problem = agents.verify_all([agents.Claim(id="", text="-", kind=kind, citations=needed,
                                                   facts=facts)], self.outputs, self.skipped)[1][0]
         rest = self.write({**fixed, "reason_code": problem["reason_code"], "reason": problem["reason"]})
-        return {**rest, "condition": " ".join([*parts, "That alone is not enough.", rest["condition"]])}
+        return {**rest, "required_citations": needed,
+                "condition": " ".join([*parts, "That alone is not enough.", rest["condition"]])}
 
     def _why_missing(self, cid: str) -> str:
         if cid in self.skipped:
@@ -178,15 +178,12 @@ class _Note:
             parts.append(f"The run would have to be repeated with {_ids(missing)} available.")
         else:
             parts.append("The alert would have to name checkout-api or payments-api.")
-        cause = claim["facts"].get("cause", agents.ROOT_CAUSE)
-        if cause != agents.ROOT_CAUSE:
-            rest = self._no_check(cause, parts)
-            return {**rest, "rerun": rerun}
-        note = " ".join(parts)
+        supported = self._supported_cause() if claim["kind"] == "root_cause" else None
+        note = " ".join([*parts, *self._also(supported)])
         if at := self._outside_window(claim["facts"]):
             note += self._widen(at)
             rerun["window_must_include"] = at
-        return _note("collect_evidence", note, rerun=rerun)
+        return _note("collect_evidence", note, rerun=rerun, corrected_claim=supported)
 
     # ------------------------------------------------------------ facts
 
@@ -226,13 +223,34 @@ class _Note:
             new = corrected["facts"]
             note += f" It would ship if it said from {number(new['from'])} to {number(new['to'])}"
             field, noun = ("to", "peak") if start_ok else ("from", "start")
-            if start_ok != peak_ok and all(self._corrected(claim, **{field: v}) for v in accepted[field]):
+            low, high = accepted[field]
+            if start_ok != peak_ok and low < high and all(self._corrected(claim, **{field: v}) for v in (low, high)):
                 note += f"; any {noun} {_span(accepted[field])} is close enough"
             note += "."
         return _note("change_claim" if corrected else "different_evidence", note,
                      corrected_claim=corrected,
                      metric={"name": metric, "claimed": {"from": facts["from"], "to": facts["to"]},
                              "observed": observed, "accepted": accepted})
+
+    def _within_limit(self, claim: dict, facts: dict) -> dict:
+        metric, cid = facts["metric"], claim["citations"][0]
+        limit, points = agents.ALERT_LIMITS[metric], self.outputs[cid]["series"].get(facts["metric"], [])
+        if not points:
+            return _note("collect_evidence", f"{cid} would need at least one {metric} sample, and all of them at "
+                         f"{limit} or less." + (f" This run captured none between {self.window[0]} and "
+                                                f"{self.window[1]}." if self.window else ""))
+        over = [p for p in points if p["value"] > limit]
+        baseline = agents._metric_values(points)
+        corrected = baseline and self._corrected({
+            "kind": "metric_change", "citations": [cid],
+            "facts": {"metric": metric, "from": _whole(round(baseline[0], 2)), "to": baseline[1]}})
+        note = (f"Every {metric} reading would have to be {limit} or less. {len(over)} of {len(points)} "
+                f"{'was' if len(over) == 1 else 'were'} higher, the first at {over[0]['ts'][11:16]} with "
+                f"{number(over[0]['value'])}.")
+        if corrected:
+            note += (f" A claim that it went from {number(corrected['facts']['from'])} to "
+                     f"{number(corrected['facts']['to'])} would ship.")
+        return _note("change_claim" if corrected else "different_evidence", note, corrected_claim=corrected)
 
     def _deploy(self, claim: dict, facts: dict) -> dict:
         service, version, at = facts["service"], facts["version"], facts["time"]
@@ -323,38 +341,52 @@ class _Note:
     # ------------------------------------------------------------ root causes
 
     def _root_cause(self, claim: dict, facts: dict) -> dict:
-        rows = [row for row in explain(claim, self.outputs).rows if not row.match]
-        if facts["cause"] != agents.ROOT_CAUSE:
-            return self._no_check(facts["cause"], [], rows[0].observed)
-        missing = [f"{row.claimed} ({row.observed})" for row in rows if row.label != "Verdict"]
-        note = ("Every link would have to be in the evidence, in this order: checkout-api v2.14.0 "
-                "ships, backoff_ms=0 is logged, retries pass 1,000/min, the pool reaches 40 of 40. "
-                f"Retries and the pool also need a normal reading before {SPLIT}. ")
-        note += (f"Not met here: {'; '.join(missing)}." if missing
-                 else f"Here, the reading before {SPLIT} is missing.")
-        if self.window:
-            note += (f" This run only looked at {self.window[0]} to {self.window[1]}; "
-                     "a longer window could show the rest.")
-        return _note("collect_evidence" if self.window else "different_evidence", note,
-                     missing_links=missing)
-
-    def _no_check(self, cause: str, parts: list[str], observed: str = "") -> dict:
-        """A cause the verifier rejects whatever the evidence says."""
-        parts = list(parts)
-        if cause in _PROOF:
-            parts.append(_PROOF[cause])
-            if observed:
-                parts.append(f"This run shows instead: {observed}.")
-            parts.append("Even with that evidence it could not ship today, because the verifier "
-                         "has no check that can confirm this cause.")
+        rule = RULES[facts["cause"]]({cid: self.outputs[cid] for cid in claim["citations"]})
+        unmet = [f"{check.label}: {check.needed[0].lower()}{check.needed[1:]} (here: {check.observed})"
+                 for check in rule.checks() if not check.ok]
+        changes = rule.changes()
+        if changes and agents.verify_claim(agents.Claim("", "-", "root_cause", claim["citations"], facts),
+                                           apply_changes(self.outputs, changes)) is None:
+            lines = ["It would ship if the evidence were different here:", *_in_words(changes)]
         else:
-            parts.append("The verifier has no check for this cause, so no evidence could confirm it.")
-        supported = self._corrected({"kind": "root_cause", "citations": sorted(agents.ROOT_SOURCES),
-                                     "facts": {"cause": agents.ROOT_CAUSE}})
-        if supported:
-            parts.append("The cause this run does support is a "
-                         f"{CAUSES[agents.ROOT_CAUSE][0].lower()}{CAUSES[agents.ROOT_CAUSE][1:]}.")
-        return _note("not_provable", " ".join(parts), corrected_claim=supported)
+            changes, lines = [], ["It would ship only if all of this held:", *unmet]
+        note = "\n- ".join(lines)
+        if self.window:
+            note += f"\nThis run only looked at {self.window[0]} to {self.window[1]}. A longer window could settle it."
+        supported = self._supported_cause()
+        return _note("collect_evidence" if self.window else "different_evidence",
+                     "\n".join([note, *self._also(supported)]), unmet_checks=unmet,
+                     evidence_changes=[{key: value for key, value in change._asdict().items()
+                                        if key != "series" or value} for change in changes],
+                     corrected_claim=supported)
+
+    def _supported_cause(self) -> dict | None:
+        """The cause this run's evidence does establish, if there is one."""
+        return next((claim for cause, rule in RULES.items() if (claim := self._corrected(
+            {"kind": "root_cause", "citations": sorted(rule.sources), "facts": {"cause": cause}}))), None)
+
+    @staticmethod
+    def _also(supported: dict | None) -> list[str]:
+        return [f"The cause this evidence does support: {RULES[supported['facts']['cause']].title}."] if supported else []
+
+
+def _in_words(changes: list[Change]) -> list[str]:
+    """One line per change, with neighboring readings that need the same value together."""
+    lines = []
+    for (output, series, _), group in itertools.groupby(
+            changes, key=lambda c: (c.output, c.series, c.needed if c.series else c.at)):
+        group = list(group)
+        needed, now = group[0].needed, [change.now for change in group]
+        if series:
+            where = f"{series} at {_ids([change.at[11:16] for change in group])}"
+            wanted = "no reading" if needed is None else number(needed)
+            instead = ("where there is none" if now == [None] else
+                       f"instead of {_ids(['none' if value is None else number(value) for value in now])}")
+        else:
+            where, wanted = f"{output} at {group[0].at[11:19]}", f"“{needed['msg']}”"
+            instead = f"instead of “{now[0]['msg']}”" if now[0] else "which is not there"
+        lines.append(f"{where}: {wanted}, {instead}")
+    return lines
 
 
 def _note(fix: str, condition: str, **details) -> dict:

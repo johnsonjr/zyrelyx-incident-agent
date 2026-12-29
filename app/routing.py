@@ -2,8 +2,8 @@
 
 The alert picks a small first set of tools. Each result is then checked for
 signs that point elsewhere, and every sign calls the tools that would explain
-it. When nothing new is called for, collection stops and the rest are skipped.
-All of it is deterministic, so a model can suggest where to start but cannot
+it. If nothing looks wrong, the alerted service's own health is checked before
+the run says so. When nothing new is called for, the rest are skipped. All of it is deterministic, so a model can suggest where to start but cannot
 decide what evidence gets left out.
 """
 from __future__ import annotations
@@ -34,8 +34,8 @@ AREAS = {
     "service_health": "failing health checks",
     "unknown": "no particular subsystem",
 }
-# A metric above its limit is abnormal, wherever in the incident the window starts.
-_LIMITS = {
+# Alert limits. A metric above its limit is abnormal, wherever in the incident the window starts.
+LIMITS = {
     "metrics:http": {"error_rate_5xx_pct": 1, "p99_ms": 500},
     "metrics:pool": {"pool_wait": 0},
     "metrics:clients": {"retry_attempts_per_min": 100},
@@ -72,6 +72,7 @@ class Sign(NamedTuple):
     source: str
     evidence: str
     calls_for: tuple[Tool, ...]
+    abnormal: bool = False  # something is wrong, or the evidence to rule it out is missing
 
 
 def suspected_area(text: str) -> tuple[str, str | None]:
@@ -112,32 +113,32 @@ def _metric_signs(oid: str, payload: dict) -> Iterator[Sign]:
     service = payload["service"]
     upstream = DEPENDENCIES[service][0]
     calls_for = {
-        "error_rate_5xx_pct": (_health(service), _logs(service)),
+        "error_rate_5xx_pct": (_health(service), _logs(service), EVENTS),
         "p99_ms": (_health(service),),
         "pool_wait": (EVENTS, _health(service)),
         "retry_attempts_per_min": (_logs(upstream), _health(upstream), EVENTS),
     }
-    for metric, limit in _LIMITS[oid].items():
+    for metric, limit in LIMITS[oid].items():
         points = payload["series"][metric]
         if not points:
-            yield Sign(True, oid, f"{metric} has no samples in this window", tools_for(service))
+            yield Sign(True, oid, f"{metric} has no samples in this window", tools_for(service), True)
             continue
         peak = max(points, key=lambda point: point["value"])
         value, at = f"{peak['value']:,}", peak["ts"][11:16]
         found = peak["value"] > limit
         yield Sign(found, oid, f"{metric} reached {value} at {at}, over its limit of {limit}" if found
-                   else f"{metric} stayed within its limit of {limit}", calls_for[metric])
+                   else f"{metric} stayed within its limit of {limit}", calls_for[metric], found)
 
 
 def _health_signs(oid: str, records: list[dict]) -> Iterator[Sign]:
     service = oid.split(":", 1)[1]
     failed = next((r for r in records if r["status"] != 200), None)
     if not records:
-        yield Sign(True, oid, "no health checks in this window", tools_for(service))
+        yield Sign(True, oid, "no health checks in this window", tools_for(service), True)
     elif failed:
         cause = ", ".join(f"{k}: {v}" for k, v in failed["detail"].items())
         yield Sign(True, oid, f"{service} returned {failed['status']} at {failed['ts'][11:16]} ({cause})",
-                   (METRICS, _logs(service)))
+                   (METRICS, _logs(service)), True)
     else:
         yield Sign(False, oid, f"every {service} health check passed", (METRICS, _logs(service)))
 
@@ -153,7 +154,7 @@ def _log_signs(oid: str, records: list[dict]) -> Iterator[Sign]:
         line = next((r for r in records if matches(r)), None)
         yield Sign(line is not None, oid,
                    f"{line['ts'][11:19]} {line['level']} {line['msg']}"[:200] if line
-                   else f"{oid} shows no {subject}", calls_for)
+                   else f"{oid} shows no {subject}", calls_for, line is not None and subject == "errors")
 
 
 def _event_signs(oid: str, records: list[dict]) -> Iterator[Sign]:
@@ -168,7 +169,7 @@ def read_signs(tool_outputs: dict) -> list[Sign]:
     readers = {"metrics": _metric_signs, "health": _health_signs,
                "logs": _log_signs, "events": _event_signs}
     return [sign for oid, payload in tool_outputs.items() if oid.split(":")[0] in readers
-            and not (oid.startswith("metrics:") and oid not in _LIMITS)
+            and not (oid.startswith("metrics:") and oid not in LIMITS)
             for sign in readers[oid.split(":")[0]](oid, payload)]
 
 
@@ -188,14 +189,18 @@ class Router:
         failed = [tool for tool in self.initial if not call(tool, "initial")]
         used = list(self.initial)
         while self.scope == "adaptive":
-            wanted = {}
-            for sign in read_signs(tool_outputs):
+            wanted, signs = {}, read_signs(tool_outputs)
+            for sign in signs:
                 if sign.found:
                     for tool in sign.calls_for:
                         wanted.setdefault(tool, (sign.source, sign.evidence))
             for lost in failed:  # its evidence is missing, so look everywhere else
                 for tool in self.available:
                     wanted.setdefault(tool, (str(lost), f"{lost} failed, so its evidence is missing"))
+            if not any(sign.abnormal for sign in signs):
+                alerted = self.available[0]
+                wanted.setdefault(alerted, (
+                    "alert", f"the alert names {alerted.target}, and nothing collected so far looks wrong"))
             tool = next((tool for tool in wanted if tool not in used), None)
             if tool is None:
                 break
@@ -226,7 +231,7 @@ class Router:
 
 
 def _output_ids(tool: Tool) -> list[str]:
-    return {"metrics": list(_LIMITS), "events": ["events:deploys"]}.get(
+    return {"metrics": list(LIMITS), "events": ["events:deploys"]}.get(
         tool.group, [f"{tool.group}:{tool.target}"])
 
 

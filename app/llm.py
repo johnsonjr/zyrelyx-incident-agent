@@ -17,11 +17,7 @@ import re
 import urllib.request
 from dataclasses import dataclass
 
-from .routing import AREAS, alert_text, suspected_area
-
-
-class LLMError(Exception):
-    pass
+from . import stub
 
 
 @dataclass
@@ -34,6 +30,14 @@ class Usage:
         self.prompt_tokens += other.prompt_tokens
         self.completion_tokens += other.completion_tokens
         self.cost_usd += other.cost_usd
+
+
+class LLMError(Exception):
+    """A step that failed. `usage` is what it cost, when the provider said so."""
+
+    def __init__(self, message: str, usage: Usage | None = None):
+        super().__init__(message)
+        self.usage = usage
 
 
 def parse_json(text: str) -> dict:
@@ -50,9 +54,9 @@ def parse_json(text: str) -> dict:
     return data
 
 
-def _response_body(req: urllib.request.Request, provider: str) -> dict:
+def _response_body(req: urllib.request.Request, provider: str, timeout: float) -> dict:
     try:
-        with urllib.request.urlopen(req, timeout=8) as response:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
             body = response.read(1_048_577)
         if len(body) > 1_048_576:
             raise LLMError("provider response exceeded size limit")
@@ -72,6 +76,7 @@ def _usage(prompt, completion, cost) -> Usage:
 class LLMClient:
     name = "base"
     model = ""
+    timeout = 8.0  # seconds for one call
 
     def complete_json(self, system: str, user: str, max_tokens: int = 1500) -> tuple[dict, Usage]:
         raise NotImplementedError
@@ -79,63 +84,14 @@ class LLMClient:
 
 # ---------------------------------------------------------------- stub
 
-_STUB_SEVERITIES = {"critical": "SEV1", "sev1": "SEV1", "warning": "SEV2", "sev2": "SEV2"}
-
-
-def _stub_triage(alert: dict) -> dict:
-    """Triage from the alert's own words, the way a model is asked to."""
-    area, _ = suspected_area(alert_text(alert))
-    return {
-        "severity": _STUB_SEVERITIES.get(str(alert.get("severity", "critical")).lower(), "SEV3"),
-        "service": str(alert.get("service", "payments-api")),
-        "summary": f"The alert points to {AREAS[area]}.",
-        "suspected_area": area,
-    }
-
-
-_STUB_CLAIMS = [
-    {"text": "checkout-api v2.14.0 was deployed at 02:07:41 UTC.", "kind": "deploy",
-     "citations": ["events:deploys"], "facts": {"service": "checkout-api", "version": "v2.14.0", "time": "02:07:41"}},
-    {"text": "The deploy shipped retry_policy with backoff_ms=0 (max_retries=5).", "kind": "config",
-     "citations": ["logs:checkout-api"], "facts": {"service": "checkout-api", "setting": "backoff_ms", "value": "0"}},
-    {"text": "checkout-api retry attempts rose from ~40/min to ~3,900/min starting 02:08.", "kind": "metric_change",
-     "citations": ["metrics:clients"], "facts": {"metric": "retry_attempts_per_min", "from": 40, "to": 3900}},
-    {"text": "The payments-api DB connection pool saturated at 40/40 with a wait queue of 137.", "kind": "metric_change",
-     "citations": ["metrics:pool"], "facts": {"metric": "pool_active", "from": 12, "to": 40}},
-    {"text": "payments-api logged connection acquire timeouts (pool=40/40) from 02:12.", "kind": "log_pattern",
-     "citations": ["logs:payments-api"], "facts": {"service": "payments-api", "pattern": "connection acquire timeout", "from_time": "02:12"}},
-    {"text": "p99 latency on /charge rose from ~210ms to ~4,800ms and the 5xx rate from 0.1% to 18%.", "kind": "metric_change",
-     "citations": ["metrics:http"], "facts": {"metric": "p99_ms", "from": 210, "to": 4800}},
-    {"text": "checkout-api stayed healthy (HTTP 200) for the whole incident.", "kind": "health",
-     "citations": ["health:checkout-api"], "facts": {"service": "checkout-api", "status_summary": "healthy_throughout"}},
-    {"text": "payments-api health degraded from ~02:12, returning intermittent 503 db_pool exhausted.", "kind": "health",
-     "citations": ["health:payments-api"], "facts": {"service": "payments-api", "status_summary": "degraded"}},
-    {"text": "The outage was caused by the payments-db TLS certificate expiring.", "kind": "root_cause",
-     "citations": ["logs:payments-api"], "facts": {"cause": "tls_expiry"}},
-    {"text": "payments-db crashed and restarted at 02:12.", "kind": "root_cause",
-     "citations": ["metrics:pool"], "facts": {"cause": "db_crash"}},
-    {"text": "A surge in end-user traffic caused the overload.", "kind": "root_cause",
-     "citations": ["metrics:http"], "facts": {"cause": "traffic_surge"}},
-    {"text": "Root cause: the v2.14.0 retry storm (backoff_ms=0) saturated the payments-api DB connection pool.", "kind": "root_cause",
-     "citations": ["events:deploys", "logs:checkout-api", "metrics:clients", "metrics:pool"],
-     "facts": {"cause": "retry_storm_pool_saturation"}},
-]
-
-
 class StubLLM(LLMClient):
-    """Deterministic provider: keyword triage + a draft that deliberately
-    includes the three planted false claims, so the verifier's rejections
-    are exercised identically in every offline run."""
+    """Deterministic provider for tests, CI and the free demo. See stub.py."""
 
     name = "stub"
     model = "stub-deterministic"
 
     def complete_json(self, system: str, user: str, max_tokens: int = 1500) -> tuple[dict, Usage]:
-        if "TRIAGE" in system:
-            return _stub_triage(json.loads(user)), Usage()
-        if "DRAFT" in system:
-            return {"claims": [dict(c) for c in _STUB_CLAIMS]}, Usage()
-        return {}, Usage()
+        return (stub.triage(json.loads(user)) if "TRIAGE" in system else stub.draft(user)), Usage()
 
 
 # ---------------------------------------------------------------- openrouter
@@ -146,6 +102,7 @@ class OpenRouterLLM(LLMClient):
     def __init__(self, model: str | None = None):
         self.model = model or os.environ.get("LLM_MODEL", "anthropic/claude-haiku-4.5")
         self.key = os.environ.get("OPENROUTER_API_KEY", "")
+        self.request_options: dict = {}  # extra fields for the request body
         if not self.key:
             raise LLMError("OPENROUTER_API_KEY is not set")
 
@@ -155,20 +112,23 @@ class OpenRouterLLM(LLMClient):
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": user}],
             "max_tokens": max_tokens,
-            "usage": {"include": True},
+            **self.request_options,
         }).encode()
         req = urllib.request.Request(
             "https://openrouter.ai/api/v1/chat/completions", data=body,
             headers={"Authorization": f"Bearer {self.key}",
                      "Content-Type": "application/json"})
-        d = _response_body(req, self.name)
+        d = _response_body(req, self.name, self.timeout)
+        usage = None
         try:
             u = d.get("usage") or {}
             usage = _usage(u.get("prompt_tokens", 0), u.get("completion_tokens", 0),
                            u.get("cost", 0.0))
             return parse_json(d["choices"][0]["message"]["content"]), usage
+        except LLMError as e:
+            raise LLMError(str(e), usage) from e
         except (AttributeError, KeyError, IndexError, TypeError) as e:
-            raise LLMError("invalid OpenRouter response envelope") from e
+            raise LLMError("invalid OpenRouter response envelope", usage) from e
 
 
 # ---------------------------------------------------------------- anthropic
@@ -197,7 +157,8 @@ class AnthropicLLM(LLMClient):
             "https://api.anthropic.com/v1/messages", data=body,
             headers={"x-api-key": self.key, "anthropic-version": "2023-06-01",
                      "Content-Type": "application/json"})
-        d = _response_body(req, self.name)
+        d = _response_body(req, self.name, self.timeout)
+        usage = None
         try:
             u = d.get("usage") or {}
             pin, pout = u.get("input_tokens", 0), u.get("output_tokens", 0)
@@ -205,8 +166,10 @@ class AnthropicLLM(LLMClient):
             usage.cost_usd = pin / 1e6 * _HAIKU_RATES[0] + pout / 1e6 * _HAIKU_RATES[1]
             text = "".join(b["text"] for b in d["content"] if b.get("type") == "text")
             return parse_json(text), usage
+        except LLMError as e:
+            raise LLMError(str(e), usage) from e
         except (AttributeError, KeyError, IndexError, TypeError) as e:
-            raise LLMError("invalid Anthropic response envelope") from e
+            raise LLMError("invalid Anthropic response envelope", usage) from e
 
 
 def get_client(provider: str | None = None) -> LLMClient:

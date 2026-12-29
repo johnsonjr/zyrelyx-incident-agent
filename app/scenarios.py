@@ -1,16 +1,19 @@
 """Registered incident scenarios, shared by the eval harness and the workspace.
 
 Suites select which registered expectations apply. v1 is the original
-pre-registration in scenarios/. v2 is v1 with the files in scenarios/v2/
-replacing the scenarios they name, so each scenario still runs once.
+pre-registration in scenarios/. Each later suite is the one before it plus the
+files in its own folder: a file replaces the scenario it says it supersedes, or
+adds a new one, so each scenario still runs once.
 """
 from __future__ import annotations
 
 import json
 import os
 
+from .incidents import DEFAULT_INCIDENT, INCIDENTS
+
 SCENARIO_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scenarios")
-SUITES = ("v1", "v2")
+SUITES = ("v1", "v2", "v3")
 
 
 def _read_scenarios(directory: str, version: str) -> dict[str, dict]:
@@ -34,10 +37,11 @@ def load_suite(suite: str) -> list[dict]:
     if suite not in SUITES:
         raise ValueError(f"unknown suite {suite!r}; choose one of {', '.join(SUITES)}")
     entries = _read_scenarios(SCENARIO_DIR, "v1")
-    if suite != "v1":
-        for sid, entry in _read_scenarios(os.path.join(SCENARIO_DIR, suite), suite).items():
-            if sid not in entries or entry["scenario"].get("supersedes") != entries[sid]["source"]:
-                raise ValueError(f"{entry['source']}: must supersede the v1 file for {sid!r}")
+    for version in SUITES[1:SUITES.index(suite) + 1]:
+        for sid, entry in _read_scenarios(os.path.join(SCENARIO_DIR, version), version).items():
+            replaced = entries[sid]["source"] if sid in entries else None
+            if entry["scenario"].get("supersedes") != replaced:
+                raise ValueError(f"{entry['source']}: must supersede exactly the file it replaces, {replaced}")
             entries[sid] = entry
     if not entries:
         raise ValueError(f"no scenarios found in {SCENARIO_DIR}")
@@ -59,3 +63,10 @@ def alert_for(scn: dict) -> tuple[dict, bool, str | None]:
     elif isinstance(inp.get("window"), list):
         alert["window"] = inp["window"]
     return alert, bool(scn.get("inject_failures")), inp.get("failure_point")
+
+
+def incident_for(scn: dict) -> str:
+    """Whose telemetry a scenario replays. An alert about a service nobody
+    monitors still arrives at a system that monitors something."""
+    incident = scn["input"].get("incident_id")
+    return incident if incident in INCIDENTS else DEFAULT_INCIDENT

@@ -6,12 +6,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import agents, routing, tracing
+from app.incidents import INCIDENTS
 from app.llm import StubLLM
 from app.pipeline import run_incident
-from app.scenarios import alert_for, load_suite
+from app.scenarios import alert_for, incident_for, load_suite
 from app.server import app
 from app.telemetry import TelemetryService, ToolError
-from app.workspace import FALSE_ALARM, SCENARIOS
+from app.workspace import SCENARIOS
 
 client = TestClient(app)
 METRICS, EVENTS = "get_metrics(all)", "get_events(all)"
@@ -36,8 +37,13 @@ def _skipped(report):
     return {skip["tool"]: skip for skip in report["routing_decisions"]["skipped_tools"]}
 
 
-def _claim_ids(report):
-    return {claim["id"] for claim in report["claims_shipped"]}
+def _found(report):
+    """What a report says, whatever order it was drafted in."""
+    return {(claim["kind"], *sorted(claim["facts"].items())) for claim in report["claims_shipped"]}
+
+
+def _says_healthy(finding):
+    return finding[0] == "health" and ("status_summary", "healthy_throughout") in finding
 
 
 # ---------------------------------------------------------------- where to start
@@ -128,24 +134,36 @@ class _Quiet(TelemetryService):
         return "events:deploys", self.events
 
 
-@pytest.mark.parametrize("signal, telemetry, source, calls", [
-    ("health check failing", {"health": "payments-api"}, "health:payments-api", {PAY_LOGS}),
+@pytest.mark.parametrize("signal, telemetry, source, calls, last_check", [
+    ("health check failing", {"health": "payments-api"}, "health:payments-api", {PAY_LOGS}, False),
     ("TLS certificate", {"logs": [("payments-api", "WARN", "TLS certificate expired")]},
-     "logs:payments-api", {PAY_HEALTH}),
+     "logs:payments-api", {PAY_HEALTH}, False),
     ("TLS certificate", {"logs": [("payments-api", "INFO", "errors since deploy v9")]},
-     "logs:payments-api", {EVENTS}),
+     "logs:payments-api", {EVENTS}, True),
     ("latency", {"logs": [("payments-api", "ERROR", "upstream refused")]},
-     "logs:payments-api", {PAY_HEALTH}),
+     "logs:payments-api", {PAY_HEALTH}, False),
     ("bad deploy", {"events": [{"ts": "2026-12-03T02:01:00Z", "service": "checkout-api",
                                 "kind": "deploy", "msg": "deploy checkout-api v3"}]},
-     "events:deploys", {SHOP_LOGS, SHOP_HEALTH}),
+     "events:deploys", {SHOP_LOGS, SHOP_HEALTH}, True),
 ])
 def test_each_kind_of_evidence_calls_its_own_tools_and_no_others(
-        monkeypatch, signal, telemetry, source, calls):
+        monkeypatch, signal, telemetry, source, calls, last_check):
     monkeypatch.setattr("app.pipeline.TelemetryService", lambda *a, **k: _Quiet(**telemetry))
     steps = _widened(_run(_alert(signal)))
+    if last_check:
+        assert steps.pop(PAY_HEALTH)["source"] == "alert"
     assert set(steps) == calls
     assert {step["source"] for step in steps.values()} == {source}
+
+
+@pytest.mark.parametrize("service, health", [("payments-api", PAY_HEALTH), ("checkout-api", SHOP_HEALTH)])
+@pytest.mark.parametrize("signal", ["db pool", "TLS", "retry", "deploy", "5xx", "health", "odd"])
+def test_nothing_is_called_a_false_alarm_before_the_alerted_service_was_checked(signal, service, health):
+    report = _run(_alert(signal, ["02:00", "02:05"], service))
+    assert report["outcome"] == "no_incident"
+    routed = report["routing_decisions"]
+    assert health in routed["initial_tools"] or _widened(report)[health]["evidence"] == (
+        f"the alert names {service}, and nothing collected so far looks wrong")
 
 
 def test_a_tool_that_keeps_failing_widens_to_everything(monkeypatch):
@@ -183,7 +201,7 @@ def test_no_tool_runs_twice(monkeypatch):
 # ---------------------------------------------------------------- skipping
 
 def test_a_false_alarm_stops_after_two_tools_and_says_why():
-    report = _run(alert_for(FALSE_ALARM)[0])
+    report = _run(alert_for(SCENARIOS["s14"])[0])
     routed = report["routing_decisions"]
     assert routed["initial_tools"] == [SHOP_HEALTH, METRICS]
     assert routed["follow_up_tools"] == []
@@ -194,45 +212,57 @@ def test_a_false_alarm_stops_after_two_tools_and_says_why():
     assert routed["outcome"].startswith("Stopped early")
     assert set(report["tool_outputs"]) == {
         "health:checkout-api", "metrics:pool", "metrics:http", "metrics:clients"}
-    assert _claim_ids(report) == {"c7"}
+    assert report["outcome"] == "no_incident"
+    assert _found(report) == {
+        ("health", ("service", "checkout-api"), ("status_summary", "healthy_throughout")),
+        *(("within_limit", ("metric", metric)) for metric in agents.ALERT_LIMITS)}
 
 
 def test_partial_evidence_skips_the_one_source_that_adds_nothing():
-    scenario = SCENARIOS["s10"]
-    report = _run(alert_for(scenario)[0])
+    report = _run(alert_for(SCENARIOS["s10"])[0])
     assert set(_skipped(report)) == {PAY_LOGS}
-    assert _claim_ids(report) == {"c1", "c2", "c3", "c4", "c7"}
+    assert _found(report) == _found(_run({**alert_for(SCENARIOS["s10"])[0], "diagnostic_scope": "full"}))
 
 
-@pytest.mark.parametrize("sid", [entry["scenario"]["id"] for entry in load_suite("v2")])
-def test_every_scenario_ships_the_same_claims_as_full_collection(sid):
+@pytest.mark.parametrize("sid", [entry["scenario"]["id"] for entry in load_suite("v3")])
+def test_every_scenario_finds_what_full_collection_finds(sid):
+    """Full collection may add only that a service nobody asked about is healthy."""
     alert, inject, point = alert_for(SCENARIOS[sid])
-    adaptive = _run(alert, inject=inject, failure_point=point)
-    full = _run({**alert, "diagnostic_scope": "full"}, inject=inject, failure_point=point)
-    assert adaptive["claims_shipped"] == full["claims_shipped"]
+    options = {"inject": inject, "failure_point": point, "incident": incident_for(SCENARIOS[sid])}
+    adaptive, full = _run(alert, **options), _run({**alert, "diagnostic_scope": "full"}, **options)
+    assert adaptive["outcome"] == full["outcome"]
+    assert _found(adaptive) <= _found(full)
+    assert all(_says_healthy(finding) for finding in _found(full) - _found(adaptive))
 
 
-@pytest.mark.parametrize("service", routing.KNOWN_SERVICES)
+@pytest.mark.parametrize("incident", sorted(INCIDENTS))
 @pytest.mark.parametrize("signal", ["pool", "TLS", "retry", "deploy", "5xx", "health", "odd"])
-def test_skipping_never_hides_a_symptom(service, signal):
-    """Whatever the alert says and whenever the window opens, a skipped tool can
-    cost a claim only if nothing was wrong yet: that checkout-api is healthy, or
-    a deploy in the minute it happened."""
+def test_skipping_never_hides_a_symptom(incident, signal):
+    """Whatever the alert says and whenever the window opens, a skipped tool never
+    changes the outcome, and if anything is wrong it costs only healthy checks."""
     signal = {"pool": "db pool"}.get(signal, signal)
-    for start in ("01:50", "02:00", "02:06", "02:11", "02:20"):
-        for end in ("02:05", "02:07", "02:10", "02:11", "02:14", "02:30"):
-            if start < end:
+    for service in routing.KNOWN_SERVICES:
+        for start in ("01:50", "02:00", "02:06", "02:11", "02:20"):
+            for end in ("02:05", "02:07", "02:10", "02:11", "02:14", "02:30"):
+                if start >= end:
+                    continue
                 alert = _alert(signal, [start, end], service)
-                lost = (_claim_ids(_run({**alert, "diagnostic_scope": "full"}))
-                        - _claim_ids(_run(alert)))
-                assert lost <= ({"c1", "c2", "c7"} if end == "02:07" else {"c7"}), (start, end)
+                full = _run({**alert, "diagnostic_scope": "full"}, incident=incident)
+                adaptive = _run(alert, incident=incident)
+                case = (service, start, end)
+                if full["outcome"] != "no_incident":
+                    assert all(map(_says_healthy, _found(full) - _found(adaptive))), case
+                if full["outcome"] != adaptive["outcome"]:
+                    # Only because the extra logs talked the stub into the wrong cause.
+                    assert adaptive["outcome"] == "cause_confirmed", case
+                    assert [r["facts"] for r in full["claims_rejected"]] == [{"cause": "tls_expiry"}], case
 
 
 def test_a_claim_about_a_skipped_source_is_not_called_made_up():
     claim = agents.Claim(id="x1", kind="health", text="payments-api was healthy",
                          citations=["health:payments-api"],
                          facts={"service": "payments-api", "status_summary": "healthy_throughout"})
-    report = _run(alert_for(FALSE_ALARM)[0], extra_claims=[claim])
+    report = _run(alert_for(SCENARIOS["s14"])[0], extra_claims=[claim])
     rejected = next(r for r in report["claims_rejected"] if r["claim_id"] == "x1")
     assert rejected["reason_code"] == "unknown_evidence"
     assert "was not collected in this run" in rejected["reason"]

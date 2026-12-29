@@ -1,6 +1,7 @@
-"""False claims a judge can add to a stub run: three built in, or their own.
+"""False claims a judge can add to a run: three built in, or their own.
 
-The verifier is expected to reject every built-in one, on the record. A
+This is the only place false claims are planted, and every one is labeled as
+injected. The verifier is expected to reject the built-in ones, on the record. A
 judge's own claim gets no special treatment: it ships only if it is true.
 """
 from __future__ import annotations
@@ -8,8 +9,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .agents import METRIC_SOURCES, Claim
+from .agents import ALERT_LIMITS, METRIC_SOURCES, ROOT_CAUSE, ROOT_SOURCES, Claim
 from .evidence import CAUSES
+from .incidents import DEFAULT_INCIDENT
 
 # One per failure mode the verifier exists to catch: a wrong root cause the
 # telemetry contradicts, a citation to a tool output that does not exist, and
@@ -27,8 +29,19 @@ FALSE_CLAIMS = [
           "metric_change", ["metrics:clients"],
           {"metric": "retry_attempts_per_min", "from": 40, "to": 500}),
 ]
+# In INC-002 the certificate did expire, so its wrong cause is the one from INC-001.
+_WRONG_CAUSE = {
+    "INC-002": Claim("demo-storm",
+                     "The outage was caused by a retry storm that filled the payments database pool.",
+                     "root_cause", sorted(ROOT_SOURCES), {"cause": ROOT_CAUSE}),
+}
 INJECTED_PREFIX = "demo-"
 CUSTOM_ID = "demo-custom"
+
+def false_claims(incident: str = DEFAULT_INCIDENT) -> list[Claim]:
+    """The three built-in claims, each of them false in this incident."""
+    return [_WRONG_CAUSE.get(incident, FALSE_CLAIMS[0]), *FALSE_CLAIMS[1:]]
+
 
 _SERVICES = {"checkout-api": "checkout-api", "payments-api": "payments-api"}
 
@@ -57,16 +70,22 @@ TEMPLATES = {
         (Fact("metric", "Metric", "retry_attempts_per_min", {m: m for m in METRIC_SOURCES}),
          Fact("from", "Before the incident", "40", numeric=True),
          Fact("to", "Incident peak", "500", numeric=True)),
-        "Set the peak to 3920 and the claim is true, so it ships."),
+        "In the retry storm, set the peak to 3920 and the claim is true, so it ships."),
+    "within_limit": Template(
+        "Within limit", "{metric} stayed within its alert limit.", "metrics:http",
+        (Fact("metric", "Metric", "p99_ms",
+              {metric: f"{metric} (limit {limit})" for metric, limit in ALERT_LIMITS.items()}),),
+        "Every reading has to be at or under the limit, not just the average."),
     "root_cause": Template(
-        "Root cause", "The root cause was: {cause}.", "metrics:http",
+        "Root cause", "The root cause was: {cause}.", "metrics:http, metrics:clients",
         (Fact("cause", "Cause", "traffic_surge", CAUSES),),
-        "TLS expiry is checked against logs:payments-api, a database crash against metrics:pool."),
+        "Each cause is true in one incident and false in the others. TLS expiry cites logs:payments-api, "
+        "and a database crash cites metrics:pool."),
     "deploy": Template(
         "Deploy", "{service} {version} was deployed at {time}.", "events:deploys",
         (Fact("service", "Service", "checkout-api", _SERVICES),
          Fact("version", "Version", "v2.15.0"), Fact("time", "Time (HH:MM:SS)", "02:20:00")),
-        "The deploy on record is v2.14.0 at 02:07:41."),
+        "In the retry storm, the deploy on record is v2.14.0 at 02:07:41."),
     "config": Template(
         "Config", "{service} set {setting} to {value}.", "logs:checkout-api",
         (Fact("service", "Service", "checkout-api", _SERVICES),
@@ -78,7 +97,7 @@ TEMPLATES = {
         "Log line", "{service} first logged '{pattern}' at {from_time}.", "logs:payments-api",
         (Fact("service", "Service", "payments-api", _SERVICES),
          Fact("pattern", "Log text", "OutOfMemory"), Fact("from_time", "First seen (HH:MM)", "02:05")),
-        "Try the text \"connection acquire timeout\" at 02:12."),
+        "In the retry storm, try the text \"connection acquire timeout\" at 02:12."),
     "health": Template(
         "Health", "{service} health: {status_summary}.", "health:checkout-api",
         (Fact("service", "Service", "checkout-api", _SERVICES),
