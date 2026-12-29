@@ -25,7 +25,12 @@ services:
       retries: 3
     read_only: true
     tmpfs:
-      - /tmp
+      - /tmp:size=32m,noexec,nosuid
+    # A flood of requests can slow this container down, but not the machine.
+    # The app uses up to about 50 threads, so keep pids_limit above that.
+    mem_limit: 512m
+    cpus: "1.0"
+    pids_limit: 64
     cap_drop:
       - ALL
     security_opt:

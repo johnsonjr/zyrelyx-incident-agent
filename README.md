@@ -98,11 +98,17 @@ from the evidence.
   local verification and rendering. Provider failures and tool retries appear in
   `degraded_mode`.
 - Stub runs are limited to 120 starts per minute and 4 at once, shared by all
-  visitors. Live runs have their own limit of 15 and 2. Over the limit, the
+  visitors, and each visitor can start 30 of them. Live runs have their own limit of 15 and 2. Over the limit, the
   server returns 429 with `Retry-After`. Starts are counted in SQLite, at
   `RATE_LIMIT_DB_PATH` or `rate_limits.db` beside the trace database, so
   restarts don't reset them. The limit on runs at once is per process. If the
   count can't be checked, no run starts.
+- Every response carries a strict Content Security Policy and related headers.
+  Request bodies over 64 KB get a 413. Each visitor can make 300 requests a
+  minute, and all visitors together 1,200, before getting a 429; `/health` is
+  exempt. See [Protections](docs/LOCAL_HOSTING.md#protections).
+- `/docs`, `/redoc` and `/openapi.json` are off. Set `ENABLE_API_DOCS=1` to turn
+  them on for local development.
 - Live inference requires a configured `RUN_API_TOKEN` and an
   `Authorization: Bearer <token>` header. Stub runs stay public by default.
 - Trace retention is limited to 50 recent traces. Set `TRACE_DB_PATH` to a
@@ -177,6 +183,8 @@ Run the server:
 # POST /demo/inject same run with three false claims added to the draft
 # GET  /traces      list recent incident traces
 # GET  /traces/<id> one trace waterfall (JSON)
+# GET  /health      liveness check
+# GET  /robots.txt  asks crawlers to stay away
 ```
 
 ## Secrets

@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import tracing
@@ -22,6 +22,8 @@ from starlette.concurrency import run_in_threadpool
 
 from .agents import Claim
 from .demo import FALSE_CLAIMS, FIELDS, TEMPLATES, custom_claim
+from .guard import (API_DOCS_CSP, RUNS_PER_VISITOR, BodyLimit, RateLimit, RequestLimiter,
+                    SecurityHeaders, visitor)
 from .limits import LimitReached, database_path, run_limiters
 from .llm import LLMError, get_client
 from .pipeline import BASE_ALERT, run_incident
@@ -39,7 +41,18 @@ async def _lifespan(_):
     tracing.STORE.shutdown()
 
 
-app = FastAPI(title="Verified Incident Response", lifespan=_lifespan)
+# The generated API pages help scanners more than judges, so they are opt-in.
+_API_DOCS = os.environ.get("ENABLE_API_DOCS") == "1"
+app = FastAPI(title="Verified Incident Response", lifespan=_lifespan,
+              docs_url="/docs" if _API_DOCS else None, redoc_url="/redoc" if _API_DOCS else None,
+              openapi_url="/openapi.json" if _API_DOCS else None)
+REQUESTS = RequestLimiter()
+VISITOR_RUNS = RequestLimiter(per_visitor=RUNS_PER_VISITOR)
+# The last one added runs first. Docker's health check must never be refused.
+app.add_middleware(BodyLimit)
+app.add_middleware(RateLimit, limiter=REQUESTS, exempt=frozenset({"/health"}))
+app.add_middleware(SecurityHeaders,
+                   csp_by_path=dict.fromkeys(("/docs", "/redoc"), API_DOCS_CSP) if _API_DOCS else {})
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
 _MAX_BODY = 8192
@@ -48,18 +61,8 @@ LIMITERS = run_limiters(database_path())
 _HHMM = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
 
-# No inline script or style is used, so none is allowed to run.
-_HTML_HEADERS = {
-    "Content-Security-Policy": ("default-src 'none'; style-src 'self'; script-src 'self'; "
-                                "img-src 'self'; form-action 'self'; base-uri 'none'; "
-                                "frame-ancestors 'none'"),
-    "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
-}
-
-
 def _html(page: str, status: int = 200, headers: dict | None = None) -> HTMLResponse:
-    return HTMLResponse(page, status_code=status, headers={**(headers or {}), **_HTML_HEADERS})
+    return HTMLResponse(page, status_code=status, headers=headers)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -67,9 +70,15 @@ def home():
     return _html(render_home())
 
 
+# Async, so it does not wait for a worker thread while heavy reads hold them all.
 @app.get("/health")
-def health():
+async def health():
     return {"status": "ok"}
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse)
+async def robots():
+    return "User-agent: *\nDisallow: /\n"
 
 
 def _reject_json_constant(value: str):
@@ -119,6 +128,15 @@ async def _read_alert(request: Request) -> dict:
                 or window[0] > window[1]):
             raise HTTPException(422, "Invalid alert window")
     return alert
+
+
+def _check_visitor_runs(request: Request):
+    """Stops one visitor from using up the runs everyone shares. Call it from the
+    event loop, once the request is known to be valid."""
+    wait = VISITOR_RUNS.wait(visitor(request.scope))
+    if wait:
+        raise HTTPException(429, f"Too many runs from your address in the last minute. Try again in {wait} seconds.",
+                            headers={"Retry-After": str(wait)})
 
 
 def _run_guarded(alert: dict, provider: str, **options) -> dict:
@@ -183,6 +201,7 @@ async def _run_page(request: Request, prepare) -> HTMLResponse:
         _check_demo_token(request)
         selection, alert, options = await prepare()
         claims = options.get("extra_claims") or []
+        _check_visitor_runs(request)
         report = await run_in_threadpool(_run_guarded, alert, "stub", **options)
     except HTTPException as e:
         return _html(render_error(e.status_code, e.detail), e.status_code, e.headers)
@@ -238,6 +257,7 @@ async def run(request: Request):
             request.headers.get("authorization", "").encode(), f"Bearer {token}".encode()):
         raise HTTPException(401, "Valid run token required", headers={"WWW-Authenticate": "Bearer"})
     alert = await _read_alert(request)
+    _check_visitor_runs(request)
     return await run_in_threadpool(_run_guarded, alert, provider)
 
 
