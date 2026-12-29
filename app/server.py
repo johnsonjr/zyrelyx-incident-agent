@@ -1,4 +1,4 @@
-"""HTTP surface: judge workspace, POST /run, /traces pages."""
+"""HTTP surface: judge workspace, contrast page, POST /run, /traces."""
 from __future__ import annotations
 
 import asyncio
@@ -21,16 +21,18 @@ from . import tracing
 from starlette.concurrency import run_in_threadpool
 
 from .agents import Claim
-from .demo import FALSE_CLAIMS, FIELDS, TEMPLATES, custom_claim
+from .causes import RULES
+from .demo import FIELDS, TEMPLATES, custom_claim, false_claims
 from .guard import (API_DOCS_CSP, RUNS_PER_VISITOR, BodyLimit, RateLimit, RequestLimiter,
                     SecurityHeaders, visitor)
+from .incidents import DEFAULT_INCIDENT, INCIDENTS
 from .limits import LimitReached, database_path, run_limiters
 from .llm import LLMError, get_client
 from .pipeline import BASE_ALERT, run_incident
 from .routing import SCOPES
-from .scenarios import alert_for
-from .workspace import (INJECTIONS, SCENARIOS, TOOL_CHOICES, Selection, render_error, render_home,
-                        render_report_page)
+from .scenarios import alert_for, incident_for
+from .workspace import (INJECTIONS, SCENARIOS, TOOL_CHOICES, Selection, render_contrast, render_error,
+                        render_home, render_report_page)
 
 _LOG = logging.getLogger(__name__)
 
@@ -69,6 +71,13 @@ def _html(page: str, status: int = 200, headers: dict | None = None) -> HTMLResp
 @app.get("/", response_class=HTMLResponse)
 def home():
     return _html(render_home())
+
+
+@app.get("/contrast", response_class=HTMLResponse)
+def contrast(claim: str = "tls_expiry"):
+    if claim not in RULES:
+        raise HTTPException(404, f"Unknown claim. Choose one of {', '.join(RULES)}.")
+    return _html(render_contrast(claim))
 
 
 # Async, so it does not wait for a worker thread while heavy reads hold them all.
@@ -200,7 +209,8 @@ def _parse_form(body: bytes) -> tuple[Selection, list[Claim]]:
     if scope not in TOOL_CHOICES:
         raise HTTPException(422, "Choose one of the listed tool options.")
     if inject != "custom":
-        return Selection(scenario, inject, scope=scope), FALSE_CLAIMS if inject == "preset" else []
+        planted = false_claims(incident_for(SCENARIOS[scenario])) if inject == "preset" else []
+        return Selection(scenario, inject, scope=scope), planted
     kind = form.get("claim_type")
     if kind not in TEMPLATES:
         raise HTTPException(422, "Choose one of the listed kinds of claim.")
@@ -241,7 +251,7 @@ async def demo_run(request: Request):
 @app.post("/demo/inject", response_class=HTMLResponse)
 async def demo_inject(request: Request):
     async def prepare():
-        return Selection(inject="preset"), BASE_ALERT, {"extra_claims": FALSE_CLAIMS}
+        return Selection(inject="preset"), BASE_ALERT, {"extra_claims": false_claims()}
     return await _run_page(request, prepare)
 
 
@@ -254,8 +264,8 @@ async def workspace_run(request: Request):
         selection, claims = _parse_form(await _read_body(request, _MAX_FORM))
         alert, inject, failure_point = alert_for(SCENARIOS[selection.scenario])
         alert["diagnostic_scope"] = selection.scope
-        return selection, alert, {"extra_claims": claims, "inject": inject,
-                                  "failure_point": failure_point}
+        return selection, alert, {"extra_claims": claims, "inject": inject, "failure_point": failure_point,
+                                  "incident": incident_for(SCENARIOS[selection.scenario])}
     return await _run_page(request, prepare)
 
 
@@ -265,7 +275,7 @@ def workspace_run_link():
 
 
 @app.post("/run")
-async def run(request: Request):
+async def run(request: Request, incident: str = DEFAULT_INCIDENT):
     provider = os.environ.get("LLM_PROVIDER", "stub").lower()
     token = os.environ.get("RUN_API_TOKEN")
     if provider != "stub" and not token:
@@ -273,9 +283,11 @@ async def run(request: Request):
     if token and not hmac.compare_digest(
             request.headers.get("authorization", "").encode(), f"Bearer {token}".encode()):
         raise HTTPException(401, "Valid run token required", headers={"WWW-Authenticate": "Bearer"})
+    if incident not in INCIDENTS:
+        raise HTTPException(422, f"Unknown incident. Choose one of {', '.join(INCIDENTS)}.")
     alert = await _read_alert(request)
     _check_visitor_runs(request)
-    return await run_in_threadpool(_run_guarded, alert, provider)
+    return await run_in_threadpool(_run_guarded, alert, provider, incident=incident)
 
 
 @app.exception_handler(sqlite3.Error)

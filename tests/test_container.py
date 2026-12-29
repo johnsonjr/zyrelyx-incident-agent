@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import pytest
 import uvicorn
@@ -154,7 +155,7 @@ def _smoke(*args):
 def test_smoke_check_passes_on_a_healthy_server(live):
     result = _smoke(live + "/")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.count("PASS") == 4 and "All 4 checks passed" in result.stdout
+    assert result.stdout.count("PASS") == 5 and "All 5 checks passed" in result.stdout
     assert re.search(r"trace [0-9a-f]{32}", result.stdout)
 
 
@@ -163,7 +164,7 @@ def test_smoke_check_fails_when_judges_would_need_a_token(live, monkeypatch):
     result = _smoke(live)
     assert result.returncode == 1
     assert "FAIL  POST /run: RuntimeError: HTTP 401" in result.stdout
-    assert "FAIL  POST /workspace/run: RuntimeError: HTTP 401" in result.stdout
+    assert "FAIL  False claims: RuntimeError: HTTP 401" in result.stdout
 
 
 def test_smoke_check_fails_on_a_live_provider_without_running_it(live, monkeypatch):
@@ -172,12 +173,12 @@ def test_smoke_check_fails_on_a_live_provider_without_running_it(live, monkeypat
     monkeypatch.setattr(server, "get_client", lambda name: asked.append(name) or get_client(name))
     result = _smoke(live)
     assert result.returncode == 1 and "FAIL  POST /run: RuntimeError: HTTP 503" in result.stdout
-    assert asked == ["stub"]  # the workspace run; /run was refused first
+    assert asked == ["stub"] * 3  # the workspace runs; /run was refused first
 
 
 def test_smoke_check_fails_when_nothing_is_listening():
     result = _smoke(f"http://127.0.0.1:{_free_port()}")
-    assert result.returncode == 1 and result.stdout.count("FAIL") == 4
+    assert result.returncode == 1 and result.stdout.count("FAIL") == 5
 
 
 @pytest.mark.parametrize("args", [["localhost:8080"], ["http://a", "http://b"], ["file:///etc"]])
@@ -185,11 +186,13 @@ def test_smoke_check_refuses_bad_arguments(args):
     assert _smoke(*args).returncode == 2
 
 
-REPORT = {"provider": "stub", "claims_shipped": [1], "claims_rejected": [1], "trace_id": "t"}
+REPORT = {"provider": "stub", "claims_shipped": [1], "outcome": "cause_confirmed", "trace_id": "t"}
 GOOD = {
     "/health": '{"status": "ok"}', "/": smoke_check.STUB_BADGE, "/run": json.dumps(REPORT),
-    "/traces/t": '{"spans": [{"name": "incident.run"}]}',
-    "/workspace/run": smoke_check.STUB_BADGE + smoke_check.CAUGHT,
+    "/traces/t": '{"spans": [{"name": "incident.run"}]}', "/contrast": smoke_check.CONTRAST,
+    "s01 preset": smoke_check.STUB_BADGE + smoke_check.CAUGHT,
+    "s01 custom": smoke_check.STUB_BADGE + smoke_check.REJECTED,
+    "s11 custom": smoke_check.STUB_BADGE + smoke_check.SHIPPED,
 }
 
 
@@ -200,17 +203,24 @@ GOOD = {
     ("/", "<h1>Welcome</h1>", 1),
     ("/run", json.dumps({**REPORT, "provider": "openrouter"}), 1),
     ("/run", json.dumps({**REPORT, "claims_shipped": []}), 1),
-    ("/run", json.dumps({**REPORT, "claims_rejected": []}), 1),
+    ("/run", json.dumps({**REPORT, "outcome": "cause_not_confirmed"}), 1),
     ("/run", "{}", 1),
     ("/run", "[]", 1),
     ("/traces/t", '{"spans": []}', 1),
-    ("/workspace/run", smoke_check.STUB_BADGE + "2 of 3 injected claims were rejected", 1),
-    ("/workspace/run", smoke_check.CAUGHT, 1),
+    ("/contrast", "<h1>Welcome</h1>", 1),
+    ("s01 preset", smoke_check.STUB_BADGE + "2 of 3 injected claims were rejected", 1),
+    ("s01 preset", smoke_check.CAUGHT, 1),
+    ("s01 custom", smoke_check.STUB_BADGE + smoke_check.SHIPPED, 1),  # shipped where it is false
+    ("s11 custom", smoke_check.STUB_BADGE + smoke_check.REJECTED, 1),  # rejected where it is true
 ])
 def test_smoke_check_fails_on_any_wrong_answer(monkeypatch, capsys, path, body, failures):
     pages = {**GOOD, **({path: body} if path else {})}
-    monkeypatch.setattr(smoke_check, "fetch",
-                        lambda url, data=None: pages[url.removeprefix("http://demo")])
+
+    def fetch(url, data=None):
+        form = parse_qs((data or b"").decode())
+        return pages[f"{form['scenario'][0]} {form['inject'][0]}" if form else url.removeprefix("http://demo")]
+
+    monkeypatch.setattr(smoke_check, "fetch", fetch)
     assert smoke_check.main(["http://demo"]) == (1 if failures else 0)
     assert capsys.readouterr().out.count("FAIL") == failures
 
