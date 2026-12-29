@@ -4,7 +4,7 @@
 
 ## The catch
 
-Two outages raise the same alert. In both, the draft report says: **"The root cause was TLS certificate expiry."**
+Two outages raise the same alert. Suppose the draft report for each one says: **"The root cause was TLS certificate expiry."**
 
 In the first one, that's false. The only certificate line in the logs says it *expires in 29 days*, and the first error is a connection pool timeout. The claim is rejected, with the log lines that decided it and a note saying what would have to be true for it to ship.
 

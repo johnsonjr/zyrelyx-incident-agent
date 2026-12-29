@@ -15,8 +15,8 @@ and they are labeled as injected.
 
 ## Same claim, different evidence
 
-Two incidents raise the same alert. The same claim, "the root cause was TLS
-certificate expiry", goes through the same rule:
+The same claim, "the root cause was TLS certificate expiry", goes through the same
+rule on two incidents:
 
 | | INC-001 | INC-002 |
 |---|---|---|
@@ -35,7 +35,9 @@ four causes, and each cause ships on the one incident where it is true:
 | Traffic surge | rejected | rejected | rejected | **shipped** |
 
 Open `/contrast` in the workspace to see both verdicts side by side, with the
-values and log lines that decided them.
+values and log lines that decided them. Or send all four incidents one identical
+alert, with `POST /run?incident=INC-001` to `INC-004`: each report names a different
+cause, the one its evidence supports.
 
 ## Links
 
@@ -109,7 +111,9 @@ the workspace through a free tunnel.
 
 Open `/`, choose an incident, and add false claims: three built in, or one you
 write yourself. The agent is not told which incident it got, and picks its own
-tools unless you choose "Call every tool". The results page shows:
+tools unless you choose "Call every tool". Certificate expired, Database down and
+Traffic surge send the same alert, a rise in errors. Retry storm keeps v1's alert,
+which already mentions the deploy and the full pool. The results page shows:
 
 - each claim's claimed values beside the observed ones, with the reason for
   every rejection
