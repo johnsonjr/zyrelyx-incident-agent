@@ -96,9 +96,9 @@ def draft(prompt: str) -> dict:
                                  from_time=error["ts"][11:16]))
 
     failing = False
-    for oid, samples in evidence.items():
-        if oid.startswith("health:") and samples:
-            service, bad = oid.removeprefix("health:"), any(s["status"] != 200 for s in samples)
+    for oid, output in evidence.items():
+        if oid.startswith("health:") and output["status"]:
+            service, bad = oid.removeprefix("health:"), bool(output["failures"])
             failing |= bad
             claims.append(_claim("health", oid, f"{service} {'failed some health checks' if bad else 'stayed healthy'}.",
                                  service=service, status_summary="degraded" if bad else "healthy_throughout"))

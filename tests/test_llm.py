@@ -59,16 +59,26 @@ def test_an_unusable_answer_still_reports_what_it_cost(http, content):
     assert failed.value.usage.cost_usd == 0.002 and KEY not in str(failed.value)
 
 
-@pytest.mark.parametrize("answer", [
-    urllib.error.HTTPError("https://openrouter.ai", 402, "Payment Required", {}, None),
-    TimeoutError("timed out"), b"<html>", {"error": {"code": 502, "message": "provider down"}},
-])
-def test_a_failure_with_no_usage_claims_none(http, answer):
-    http.replies = [answer]
-    with pytest.raises(LLMError) as failed:
+def test_a_reply_that_hit_the_token_limit_is_called_cut_off_and_still_costs(http):
+    cut_off = reply('{"claims": [{"text": "The pool')
+    cut_off["choices"][0]["finish_reason"] = "length"
+    http.replies = [cut_off]
+    with pytest.raises(LLMError, match="cut off at the limit of 1500 tokens") as failed:
         OpenRouterLLM().complete_json("s", "u")
-    assert not failed.value.usage or failed.value.usage.cost_usd == 0
-    assert KEY not in str(failed.value)
+    assert failed.value.usage.cost_usd == 0.002
+
+
+@pytest.mark.parametrize("answer, said", [
+    (urllib.error.HTTPError("https://openrouter.ai", 402, "Payment Required", {}, None), "HTTP 402"),
+    (TimeoutError("timed out"), "transport failed"), (b"<html>", "invalid JSON"),
+    ({"error": {"code": 502, "message": "provider down"}}, "invalid OpenRouter response envelope"),
+])
+def test_a_failure_whose_cost_is_unknown_says_so(http, answer, said):
+    """None, not zero: a caller that has to stay within a budget must be able to tell."""
+    http.replies = [answer]
+    with pytest.raises(LLMError, match=said) as failed:
+        OpenRouterLLM().complete_json("s", "u")
+    assert failed.value.usage is None and KEY not in str(failed.value)
 
 
 def test_a_report_counts_calls_that_failed_after_they_were_billed(http):

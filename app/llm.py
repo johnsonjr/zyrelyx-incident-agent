@@ -14,6 +14,7 @@ import http.client
 import json
 import os
 import re
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
@@ -23,7 +24,7 @@ from . import stub
 @dataclass
 class Usage:
     prompt_tokens: int = 0
-    completion_tokens: int = 0
+    completion_tokens: int = 0  # includes any reasoning
     cost_usd: float = 0.0
 
     def add(self, other: "Usage"):
@@ -33,7 +34,7 @@ class Usage:
 
 
 class LLMError(Exception):
-    """A step that failed. `usage` is what it cost, when the provider said so."""
+    """A step that failed. `usage` is what it cost, or None if the provider did not say."""
 
     def __init__(self, message: str, usage: Usage | None = None):
         super().__init__(message)
@@ -61,6 +62,8 @@ def _response_body(req: urllib.request.Request, provider: str, timeout: float) -
         if len(body) > 1_048_576:
             raise LLMError("provider response exceeded size limit")
         return parse_json(body.decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise LLMError(f"{provider} refused or failed the request (HTTP {e.code})") from e
     except (OSError, http.client.HTTPException, ValueError) as e:
         raise LLMError(f"{provider} transport failed") from e
 
@@ -121,10 +124,12 @@ class OpenRouterLLM(LLMClient):
         d = _response_body(req, self.name, self.timeout)
         usage = None
         try:
-            u = d.get("usage") or {}
-            usage = _usage(u.get("prompt_tokens", 0), u.get("completion_tokens", 0),
-                           u.get("cost", 0.0))
-            return parse_json(d["choices"][0]["message"]["content"]), usage
+            if u := d.get("usage"):
+                usage = _usage(u.get("prompt_tokens", 0), u.get("completion_tokens", 0), u.get("cost", 0.0))
+            choice = d["choices"][0]
+            if choice.get("finish_reason") == "length":
+                raise LLMError(f"reply was cut off at the limit of {max_tokens} tokens")
+            return parse_json(choice["message"]["content"]), usage or Usage()
         except LLMError as e:
             raise LLMError(str(e), usage) from e
         except (AttributeError, KeyError, IndexError, TypeError) as e:
@@ -160,12 +165,14 @@ class AnthropicLLM(LLMClient):
         d = _response_body(req, self.name, self.timeout)
         usage = None
         try:
-            u = d.get("usage") or {}
-            pin, pout = u.get("input_tokens", 0), u.get("output_tokens", 0)
-            usage = _usage(pin, pout, 0.0)
-            usage.cost_usd = pin / 1e6 * _HAIKU_RATES[0] + pout / 1e6 * _HAIKU_RATES[1]
+            if u := d.get("usage"):
+                pin, pout = u.get("input_tokens", 0), u.get("output_tokens", 0)
+                usage = _usage(pin, pout, 0.0)
+                usage.cost_usd = pin / 1e6 * _HAIKU_RATES[0] + pout / 1e6 * _HAIKU_RATES[1]
+            if d.get("stop_reason") == "max_tokens":
+                raise LLMError(f"reply was cut off at the limit of {max_tokens} tokens")
             text = "".join(b["text"] for b in d["content"] if b.get("type") == "text")
-            return parse_json(text), usage
+            return parse_json(text), usage or Usage()
         except LLMError as e:
             raise LLMError(str(e), usage) from e
         except (AttributeError, KeyError, IndexError, TypeError) as e:

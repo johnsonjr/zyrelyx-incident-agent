@@ -39,6 +39,9 @@ FACT_FIELDS = {
     "root_cause": {"cause"},
 }
 
+# Output limits. Models that reason spend part of them before they answer.
+TRIAGE_TOKENS, DRAFT_TOKENS = 1000, 3000
+
 TRIAGE_SYSTEM = (
     "TRIAGE agent for an incident-response system. Reply with JSON only: "
     '{"severity": "SEV1|SEV2|SEV3", "service": str, "summary": str, '
@@ -72,8 +75,9 @@ DRAFT_SYSTEM = "\n".join((
     "- root_cause {cause}: "
     + _listed((cause, ", ".join(sorted(rule.sources))) for cause, rule in RULES.items()),
     "",
-    "Give at most one root_cause, the one the evidence supports best. If the evidence shows nothing wrong, "
-    "report health and within_limit claims and no root_cause.",
+    "Give at most 12 claims, each with one short sentence as its text. Give at most one root_cause, the one the "
+    "evidence supports best. If the evidence shows nothing wrong, report health and within_limit claims and no "
+    "root_cause.",
 ))
 
 
@@ -87,7 +91,7 @@ class Claim:
 
 
 def triage(client: LLMClient, alert: dict) -> tuple[dict, Usage]:
-    raw, usage = client.complete_json(TRIAGE_SYSTEM, json.dumps(alert))
+    raw, usage = client.complete_json(TRIAGE_SYSTEM, json.dumps(alert), max_tokens=TRIAGE_TOKENS)
     fields = {"severity", "service", "summary", "suspected_area"}
     if (not isinstance(raw, dict) or raw.keys() != fields
             or any(not isinstance(v, str) or not v.strip() or len(v) > 500
@@ -113,6 +117,10 @@ def summarize_evidence(tool_outputs: dict) -> str:
         elif oid.startswith("metrics:"):
             pack[oid] = {"service": data["service"], "series": {
                 metric: {p["ts"][11:16]: p["value"] for p in points} for metric, points in data["series"].items()}}
+        elif oid.startswith("health:"):
+            failures = [sample["detail"] for sample in data if sample["status"] != 200]
+            pack[oid] = {"status": {sample["ts"][11:16]: sample["status"] for sample in data},
+                         "failures": [detail for i, detail in enumerate(failures) if detail not in failures[:i]]}
         else:
             pack[oid] = data
     return json.dumps(pack)
@@ -123,7 +131,7 @@ def draft(client: LLMClient, alert: dict, triaged: dict, tool_outputs: dict) -> 
         f"ALERT:\n{json.dumps(alert)}",
         f"TRIAGE (a first guess, made before any evidence was collected):\n{json.dumps(triaged)}",
         f"EVIDENCE (tool outputs, cite these ids):\n{summarize_evidence(tool_outputs)}"))
-    raw, usage = client.complete_json(DRAFT_SYSTEM, user, max_tokens=2500)
+    raw, usage = client.complete_json(DRAFT_SYSTEM, user, max_tokens=DRAFT_TOKENS)
     if (not isinstance(raw, dict) or raw.keys() != {"claims"}
             or not isinstance(raw["claims"], list) or len(raw["claims"]) > 50):
         raise LLMError("invalid draft envelope", usage)
