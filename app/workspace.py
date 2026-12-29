@@ -416,7 +416,7 @@ def _headline(report: dict, selection: Selection) -> tuple[str, str]:
         # The verifier compares values and never reads the sentence, so the page
         # must not say the evidence supports what the judge wrote.
         if _own_wording(selection):
-            return "Your values matched the evidence and shipped. Your wording did not", "warn"
+            return "Your values shipped. Your wording was not checked, so it was replaced", "warn"
         return "Your claim shipped, because the evidence supports it", "ok"
     if count:
         return ((f"All {count} injected false claims were rejected", "ok") if caught == count else

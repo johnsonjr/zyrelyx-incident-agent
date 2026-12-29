@@ -149,7 +149,7 @@ def test_true_custom_claim_ships_with_text_taken_from_the_evidence():
 def test_a_false_sentence_with_true_values_is_never_called_supported(scenario, changes):
     page = _run(_form(scenario=scenario, text="Everything is on fire.", **changes))
     assert "the evidence supports it" not in page
-    assert '<h1 class="warn">Your values matched the evidence and shipped. Your wording did not</h1>' in page
+    assert '<h1 class="warn">Your values shipped. Your wording was not checked, so it was replaced</h1>' in page
     card = _Page(page).card("demo-custom")
     assert "nothing here says that wording is true" in card
     assert "payments-api retry_attempts_per_min: baseline average 40.75, incident peak 3920." in card
@@ -313,7 +313,7 @@ def test_hostile_custom_input_is_escaped_everywhere(kind):
 
 def test_hostile_text_in_a_shipped_claim_is_escaped():
     page = _run(_form(to="3920", text=XSS))
-    assert "Your wording did not" in page
+    assert "Your wording was not checked" in page
     assert "<script>alert" not in page and "&lt;script&gt;alert(1)" in page
 
 
