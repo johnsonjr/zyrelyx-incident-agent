@@ -20,7 +20,7 @@
 
 | Check | Result |
 | --- | --- |
-| `python -m pytest` | 1,064 passed, 0 failed, 1 skipped. The skipped test re-checks live results, and there are none yet |
+| `python -m pytest` | 1,066 passed, 0 failed, 1 skipped. The skipped test re-checks live results, and there are none yet |
 | `python -m eval.run_eval --provider stub --suite v3` | [15 of 15 scenarios](../evidence/v2/eval_suite_v3.md) |
 | `python -m eval.run_eval --provider stub --suite v2` | [10 of 10 scenarios](../evidence/v2/eval_suite_v2.md) |
 | `python -m eval.run_eval --provider stub --suite v1` | [9 of 10](../evidence/v2/eval_suite_v1.md), `s05` fails as registered |

@@ -293,10 +293,15 @@ The estimate for the defaults is about $0.55, at OpenRouter's prices on Dec 29,
 - A call that times out or doesn't report its cost counts at its worst case.
 - `ledger.jsonl` keeps the total between runs. Running the command again keeps the
   answers it has and asks only for the missing ones.
+- Stay on one commit until the run is complete. Answers from other code are set
+  aside and asked for again, out of the same budget.
+- An OpenRouter key with its own $1 credit limit is a second cap, outside this code.
 
 Results go to `evidence/v2/live/`: a file per model with every rejected claim and
 its reason, and a comparison of shipped and rejected counts, cost and time. If a
 model fails and the stub finishes the run, that run is not counted as the model's.
+A call may take 60 seconds here. The app allows 8, so with a slower model the stub
+would often finish the run there. The comparison counts the calls over that limit.
 The key is read only from the environment and never written. Anyone can check saved
 results again, offline and without a key:
 
