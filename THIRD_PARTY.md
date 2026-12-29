@@ -80,7 +80,7 @@ None of these are in the application or its image.
 
 | Service | Terms | Used for |
 |---|---|---|
-| OpenRouter API | Commercial API | Optional live model route (Claude Haiku 4.5), only when a key is configured |
+| OpenRouter API | Commercial API | Optional live model route (Claude Haiku 4.5), only when a key is configured. Also `eval/live_run.py`, which by default evaluates Claude Sonnet 5.6, Gemini Helium and GPT-6.2 Sol. Without a key, that command only reads OpenRouter's public price list |
 | Anthropic Claude API | Commercial API | Optional direct model route (Claude Haiku 5.5), only when a key is configured |
 
 The judge workspace, container and CI use neither service.

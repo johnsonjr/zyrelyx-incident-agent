@@ -1,18 +1,41 @@
-# Verified Incident Response — a verification-first multi-agent on-call copilot
+# Verified Incident Response
 
-The agent triages an alert and collects synthetic health, metric, log and
-deploy evidence. A model proposes structured claims and citations. A
-deterministic verifier checks each claim against the specific outputs it cites.
-The report renders factual text from those checked facts and observations.
-The timeline and postmortem use the verified claims. Suggested remediation is
-labeled separately, and triage is a preliminary model assessment.
+**The model proposes. The evidence decides.**
 
 **Try it live, no login: https://zyrelyx-demo.tailfd8ca3.ts.net**
 
-The demo fixture models a retry storm that saturates the payments API's
-connection pool. It includes a certificate warning as a decoy. The demo runs a
-deterministic stub, not a model: it always drafts the same twelve claims, three
-of them false on purpose, so a rejection is visible in every run.
+An on-call copilot that drafts an incident report but can't approve it. A model may
+claim anything. Deterministic code then checks each claim against the exact tool
+output it cites. Claims the evidence supports ship, worded from the evidence. The
+rest are rejected, with the reason and what would have to be true for them to ship.
+
+The demo runs a deterministic stub, not a model, over made-up telemetry. The stub
+drafts from the evidence it is given. False claims appear only when you add them,
+and they are labeled as injected.
+
+## Same claim, different evidence
+
+Two incidents raise the same alert. The same claim, "the root cause was TLS
+certificate expiry", goes through the same rule:
+
+| | INC-001 | INC-002 |
+|---|---|---|
+| Certificate, in the log it cites | expires in 29 days | expired at 02:12:00 |
+| First error | connection acquire timeout | TLS handshake failed: certificate expired |
+| Verdict | **Rejected** | **Shipped** |
+
+The verifier isn't told which incident it is reading. There are four incidents and
+four causes, and each cause ships on the one incident where it is true:
+
+| Claimed cause | INC-001 | INC-002 | INC-003 | INC-004 |
+|---|---|---|---|---|
+| Retry storm | **shipped** | rejected | rejected | rejected |
+| TLS certificate expiry | rejected | **shipped** | rejected | rejected |
+| Database crash | rejected | rejected | **shipped** | rejected |
+| Traffic surge | rejected | rejected | rejected | **shipped** |
+
+Open `/contrast` in the workspace to see both verdicts side by side, with the
+values and log lines that decided them.
 
 ## Links
 
@@ -28,23 +51,48 @@ of them false on purpose, so a rejection is visible in every run.
   here. The v2 video belongs on the Devpost page.
 - **QA status:** see [the QA checkpoint](.qa/CHECKPOINT.md).
 
-## What v2 adds
+## How a cause is decided
+
+Each cause has one rule in [`app/causes.py`](app/causes.py), made of typed checks.
+A cause ships only if it cites exactly these sources and every check holds:
+
+| Cause | Must cite | Checks |
+|---|---|---|
+| TLS certificate expiry | `logs:payments-api` | The certificate had expired by the first error, and that error is a failed handshake with it |
+| Database crash | `metrics:pool` | Database readings are missing for 3 minutes or more, connections drop to 0 with them, and there was no queue or full pool before |
+| Traffic surge | `metrics:clients`, `metrics:http` | Requests stay at 1.5 times normal for 3 minutes or more, rise by the time latency or errors pass their limits, and retries explain less than half of the rise |
+| Retry storm | `events:deploys`, `logs:checkout-api`, `metrics:clients`, `metrics:pool` | A deploy, then no backoff in the client's config, then over 1,000 retries a minute, then a full pool, in that order |
+
+The verifier, the evidence view and the counterfactual notes read the same checks,
+so they can't disagree. A cause with no rule is rejected.
+
+## What is in it
 
 - **Judge workspace.** Pick an incident, add false claims and compare claimed
   with observed values beside the evidence that decided each one.
 - **Counterfactual notes.** Every rejected claim says what would have to be true
-  for it to ship, or that the verifier has no check that could confirm it.
+  for it to ship. A corrected claim or changed evidence is offered only after the
+  verifier has accepted it.
+- **An outcome that follows from the evidence.** A report ends in a supported
+  cause, no supported cause, no incident or insufficient evidence. A false alarm
+  gets a short summary of what was checked, not an outage story.
 - **Adaptive tool routing.** The alert picks the first tools, and the evidence
   decides which others run. Skipped tools are listed with the reason.
 - **Fail-closed verifier.** Malformed claims are rejected with a reason and never
   stop a run.
 - **An independent answer key.** `eval/oracle.py` tests the verifier against
   claims it labels itself, and counts wrong rejections as well as wrong approvals.
-- **Versioned expectations.** `--suite v2` corrects the one wrong `s05`
-  expectation. The original files are unchanged and still run as `--suite v1`.
+- **A live evaluation with a spending limit.** One command runs several models on
+  the same scenarios under one budget. See
+  [Evaluate live models](#evaluate-live-models).
+- **Versioned expectations.** Scenario files are never edited after the fact. A
+  correction or a new scenario goes in its own folder and suite.
 - **Durable state.** Traces and run limits are kept in SQLite (WAL mode) and
   survive restarts.
 - **Free hosting.** One Compose command on ARM64 or AMD64, with no keys.
+
+Two steps can use a model: triage and drafting. Routing, verification and the
+report are ordinary code.
 
 ## Run it in a container
 
@@ -60,8 +108,8 @@ the workspace through a free tunnel.
 ## Judge workspace
 
 Open `/`, choose an incident, and add false claims: three built in, or one you
-write yourself. The agent picks its own tools unless you choose "Call every
-tool". The results page shows:
+write yourself. The agent is not told which incident it got, and picks its own
+tools unless you choose "Call every tool". The results page shows:
 
 - each claim's claimed values beside the observed ones, with the reason for
   every rejection
@@ -78,11 +126,16 @@ sentence, so your own wording is not checked and never reaches the report.
 
 ## Limits
 
-- **Everything is synthetic.** There is one incident fixture and no connector to a
-  real monitoring system. Routing keywords and limits are tuned to it.
-- **v2 has not run on a live model.** The live numbers are from v1, on Dec 5, 2026.
-- **The verifier can confirm one root cause**, the retry storm. TLS expiry, a
-  database crash and a traffic surge are always rejected, whatever the evidence.
+- **Everything is synthetic.** There are four made-up incidents and no connector to
+  a real monitoring system. Routing keywords and limits are tuned to them.
+- **The rules were written against those four incidents**, by the same author. The
+  checks and their limits, such as 1.5 times normal traffic, are judgment calls.
+- **A supported cause is not a proven one.** It means the checks for that cause
+  hold in this evidence. They don't rule out every other explanation. The JSON
+  outcome is called `cause_confirmed`, which promises more than that.
+- **Four causes have a rule.** Any other cause is rejected, even if it is true.
+- **v2 has not been run on a live model.** The live numbers are from v1, on Dec 5,
+  2026.
 - **Strictness costs true claims.** A claim must cite exactly the sources its kind
   needs. A true claim that cites one source too many is rejected.
 - **Numbers have a tolerance.** A peak can be up to 13% low or 15% high, and a start
@@ -110,9 +163,15 @@ sentence, so your own wording is not checked and never reaches the report.
   that cites a skipped source is rejected as not collected.
 - Every entry in `claims_rejected` has a `counterfactual`: a plain `condition`,
   the kind of `fix`, and, where they apply, a `corrected_claim` the verifier has
-  already accepted, the `evidence_needed`, or how to `rerun`. It tells a skipped
-  source apart from one that does not exist. Some causes are `not_provable`: the
-  verifier has no check that can confirm them.
+  already accepted, the `evidence_needed`, or how to `rerun`. A rejected cause also
+  lists its `unmet_checks` and the `evidence_changes` that would make it ship. The
+  note tells a skipped source apart from one that does not exist. A cause the
+  verifier has no rule for is `not_provable`.
+- Every report has an `outcome`: `cause_confirmed`, `cause_not_confirmed`,
+  `no_incident` or `insufficient_evidence`. It follows from the verdicts and the
+  evidence, so a drafter can't declare it.
+- `POST /run?incident=INC-002` picks the incident to replay. It is never part of
+  the alert, so nothing the agent reads says which one it is.
 - Set `diagnostic_scope` in a JSON alert to override the routing: `full` calls
   every tool, and `health` calls only health and metrics.
 - Provider calls have an eight-second step budget. The pipeline defaults to a
@@ -158,15 +217,27 @@ Run the scenario eval offline (no API calls):
 ```bash
 .venv/bin/python -m eval.run_eval --provider stub --suite v1 --out /tmp/eval-v1
 .venv/bin/python -m eval.run_eval --provider stub --suite v2 --out /tmp/eval-v2
+.venv/bin/python -m eval.run_eval --provider stub --suite v3 --out /tmp/eval-v3
 ```
 
 `v1` is the original pre-registration in `scenarios/` and the default. `s05`
 fails there by one expectation, as published. `v2` uses the same scenarios, but
 `scenarios/v2/s05.json` replaces the original `s05` expectation, for the reason
-in `evidence/s05_root_cause.md`. Each report names the suite and the version
-used for every scenario. In both suites the harness adds the registered false
-claims to every run, and the suite fails if any of them ships or is missing
-from the rejected claims.
+in `evidence/s05_root_cause.md`. `v3` adds five scenarios to `v2`: the three other
+incidents, a false alarm and a misleading alert. Each report names the suite and
+the version used for every scenario. In every suite the harness adds the
+registered false claims to each run, and the suite fails if any of them ships or
+is missing from the rejected claims.
+
+Attack the verifier (no API calls):
+
+```bash
+.venv/bin/python -m eval.breaker --out /tmp/breaker
+```
+
+It injects ten false claims and two tool failures, changes one fact at a time in
+every claim that ships (93 of 93 caught), and claims each cause on every incident.
+It exits 1 if anything false gets through or a true cause is refused.
 
 Check the verifier against an answer key it did not write (no API calls):
 
@@ -177,11 +248,60 @@ Check the verifier against an answer key it did not write (no API calls):
 The scenario evals re-check shipped claims with the verifier itself, so they can't
 show that it is right. This one builds 196 seeded variants of the four
 incidents, some with a broken causal chain, and works out from the raw records
-which claims are true. In the recorded run, 0 of 9,483 false claims shipped and 0 of 2,929 true ones
-were rejected. All 2,951 true claims with one citation too many or too few were
-rejected too, which is the cost of the exact-citation rule. The variants and claims
-are generated, so this says nothing about real telemetry. See
-[the full report](evidence/v2/oracle.md).
+which claims are true. In the recorded run, 0 of 9,483 false claims shipped and
+0 of 2,929 true ones were rejected. Each cause is true in 11 of the 200 and false
+in the rest, so a verifier that accepts or rejects a cause by its name fails. All
+2,951 true claims with one citation too many or too few were rejected, which is the
+cost of the exact-citation rule. The variants and claims are generated, so this
+says nothing about real telemetry. See [the full report](evidence/v2/oracle.md).
+
+### Evaluate live models
+
+Several models draft claims for the same scenarios through OpenRouter, one after
+the other, under one shared budget. First, the estimate. It is free and needs no key:
+
+```bash
+.venv/bin/python -m eval.live_run
+```
+
+Then the run, which spends money:
+
+```bash
+read -rs OPENROUTER_API_KEY && export OPENROUTER_API_KEY
+.venv/bin/python -m eval.live_run --run
+```
+
+| | Default | Change it with |
+|---|---|---|
+| Models, in order | `anthropic/claude-sonnet-5.6`, `google/gemini-helium`, `openai/gpt-6.2-sol` | `--models` |
+| Baseline from v1, `anthropic/claude-haiku-4.5` | off | `--baseline` |
+| Budget, all models together | $1.00 | `--budget` |
+| Scenarios from suite v3 | `s01` and `s10` to `s15`. The rest repeat a prompt or only reword the alert | `--scenarios`, or `--scenarios all` |
+
+The estimate for the defaults is about $0.55, at OpenRouter's prices on Dec 29,
+2026. How the limit works:
+
+- Before each call, the most it could cost is added to what is already spent. If
+  that passes the budget, the call isn't sent. A model whose estimate no longer
+  fits is skipped, and the skip is recorded.
+- Each request caps its output and its price, and goes only to providers that
+  respect the output cap.
+- A call that times out or doesn't report its cost counts at its worst case.
+- `ledger.jsonl` keeps the total between runs. Running the command again keeps the
+  answers it has and asks only for the missing ones.
+
+Results go to `evidence/v2/live/`: a file per model with every rejected claim and
+its reason, and a comparison of shipped and rejected counts, cost and time. If a
+model fails and the stub finishes the run, that run is not counted as the model's.
+The key is read only from the environment and never written. Anyone can check saved
+results again, offline and without a key:
+
+```bash
+.venv/bin/python -m eval.live_run --check
+```
+
+So far the harness has been tested only against a fake OpenRouter, and v2 has not
+been run on a live model.
 
 Measure stub latency (no API calls):
 
@@ -194,11 +314,11 @@ limit. The recorded run, on a 4-CPU Linux x86_64 machine:
 
 | In-process run time | Runs | p50 | p95 | max |
 |---|---|---|---|---|
-| Core outage with three false claims | 100 | 4.29 ms | 4.46 ms | 12.61 ms |
-| The same, with two injected tool failures | 50 | 206.71 ms | 210.10 ms | 210.67 ms |
+| Retry storm with three false claims | 100 | 5.11 ms | 5.96 ms | 12.15 ms |
+| The same, with two injected tool failures | 50 | 206.99 ms | 210.78 ms | 211.44 ms |
 
 About 200 ms of each failure run is deliberate waiting before retries. Verifying
-claims takes 0.68 ms at p50, half of it writing the counterfactual notes. HTTP
+claims takes 1.25 ms at p50, about half of it writing the counterfactual notes. HTTP
 and page rendering are not included. Per-stage times are in
 [the full report](evidence/v2/bench_latency.md).
 
@@ -212,10 +332,11 @@ Run the server:
 
 ```bash
 .venv/bin/uvicorn app.server:app --port 3000
-# GET  /            judge workspace: pick a scenario, add a false claim, run it
+# GET  /            judge workspace: pick an incident, add a false claim, run it
+# GET  /contrast    the same claim judged on different evidence (?claim=db_crash)
 # POST /workspace/run  run the workspace form in stub mode, returns a page
-# POST /run         run the scripted incident, returns the verified report JSON
-#                   (tool_outputs holds the exact evidence the verifier checked)
+# POST /run         run an incident (?incident=INC-002), returns the verified report
+#                   JSON (tool_outputs holds the exact evidence the verifier checked)
 # POST /demo/run    stub run rendered as a page (shipped beside rejected claims)
 # POST /demo/inject same run with three false claims added to the draft
 # GET  /traces      list recent incident traces

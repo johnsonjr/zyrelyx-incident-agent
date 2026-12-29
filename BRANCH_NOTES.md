@@ -34,6 +34,25 @@ The pull request describes each change and how it was checked.
   eight outputs. Send `diagnostic_scope: "full"` to call every tool.
 - `/` is now the judge workspace. `/health`, `/run` and `/traces` keep their paths.
 
+## The Dec 29 upgrade
+
+[The plan](docs/UPGRADE_PLAN_DEC29.md) has the reasons. For anyone using the API,
+every change is an addition:
+
+- `POST /run?incident=INC-002` replays another incident. `INC-001` is the default,
+  and an unknown one gets a 422.
+- Reports gain `outcome`. A rejected cause gains `unmet_checks`, `evidence_changes`
+  and `required_citations` in its `counterfactual`.
+- `GET /contrast` shows one claim judged on different evidence.
+- There is a new kind of claim, `within_limit`: a metric stayed within its alert limit.
+
+Two behaviors changed:
+
+- A plain `POST /run` ships 12 claims and rejects none. It used to ship 9 and reject
+  3, because the stub planted three false ones in every draft.
+- `tls_expiry`, `db_crash` and `traffic_surge` can ship when the evidence supports
+  them. They used to be rejected whatever it said.
+
 ## Eval results against v1
 
 The original suite gives the same rates as v1 on the stub: E1 1.0, E2 1.0 and

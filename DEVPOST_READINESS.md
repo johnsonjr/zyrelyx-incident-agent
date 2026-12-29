@@ -15,9 +15,13 @@ See the [QA checkpoint](.qa/CHECKPOINT.md) for test evidence.
    container on the Mac so the live site matches `main`.
 2. **Video link:** a new v2 recording, uploaded as Public or Unlisted.
    `demo/demo-video.mp4` shows v1 and must not go in this field as the v2 demo.
+   Anything recorded before the Dec 29 upgrade shows old counts and labels.
 3. **Repo link:** https://github.com/johnsonjr/zyrelyx-incident-agent. Judges see
    `main` by default, so check it holds v2 before submitting.
 4. **Project story:** replace with the current [DEVPOST_STORY.md](DEVPOST_STORY.md).
+   Suggested elevator pitch: "An on-call copilot that can't approve its own claims.
+   A model drafts the incident report. Deterministic code ships only what the
+   evidence supports."
 5. **Built-with tags:** python, fastapi, opentelemetry, sqlite, docker,
    anthropic-claude, openrouter. The last two were used for v1's live runs.
 6. **Remaining form steps:** complete whatever the manage page still lists
@@ -33,6 +37,7 @@ See the [QA checkpoint](.qa/CHECKPOINT.md) for test evidence.
 ## Already in the draft (check for old wording)
 
 - Title: "Verified Incident Response — verification-first copilot"
-- Elevator pitch and the first line of the story
+- Elevator pitch and the first line of the story. Neither should say "multi-agent":
+  two steps can use a model, and the rest is ordinary code
 - Disclosure line: it should give the Dec 1–31, 2026 window, credit
   THIRD_PARTY.md and name the Apache-2.0 license

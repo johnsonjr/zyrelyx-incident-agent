@@ -28,8 +28,9 @@ python3 scripts/smoke_check.py             # exits 0 only if every check passes
 ```
 
 The smoke check covers `/health`, the workspace page, a stub run with its saved
-trace, and a run with three false claims that must all be rejected. If the Mac
-has no `python3`, use the container's:
+trace, a run with three false claims that must all be rejected, and one claim that
+must be rejected on INC-001 and ship on INC-002. If the Mac has no `python3`, use
+the container's:
 
 ```sh
 docker compose exec -T app python - < scripts/smoke_check.py

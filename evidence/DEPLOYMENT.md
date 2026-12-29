@@ -13,15 +13,15 @@ python3 scripts/smoke_check.py
 ```
 
 The Compose stack always runs the deterministic stub and needs no login. It includes
-the judge workspace with claimed vs. observed values, counterfactual notes on
-rejected claims, adaptive tool routing, and traces and run limits that survive
-restarts. The versioned `s05` suite (`--suite v2`) runs from the repository, not
-the container.
+the judge workspace with claimed vs. observed values, the contrast page,
+counterfactual notes on rejected claims, adaptive tool routing, and traces and run
+limits that survive restarts. The eval suites and the live evaluation run from the
+repository, not the container.
 
 | Check | Where | Result |
 |---|---|---|
 | Compose stack becomes healthy | Linux AMD64, and CI on every pull request update | Pass |
-| Smoke check: health, stub badge, a run with its saved trace, three false claims rejected | Same | 4 of 4 |
+| Smoke check: health, stub badge, a run with its saved trace, three false claims rejected, one claim judged on two incidents | Same | 5 of 5 |
 | Trace still served after the container is replaced | Same | Pass |
 | ARM64 image builds and the app loads | CI, under emulation | Pass |
 | Smoke check on the Mac, under OrbStack | Commit `4892310`, Dec 28, 2026, 21:55 EST | 4 of 4 |
