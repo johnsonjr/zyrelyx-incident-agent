@@ -1,5 +1,9 @@
 # Demo video — recording notes (Dec 5, 2026)
 
+> **Historical record.** The video shows v1, before the judge workspace existed.
+> These notes are kept as written. For v2 hosting, see
+> [DEPLOYMENT.md](DEPLOYMENT.md).
+
 **Artifact:** `demo/demo-video.mp4` — 179.0s (cap 180s), 1280×720,
 H.264 + AAC narration, burned-in captions. Recorded with Playwright
 driving headless Chromium against the app served locally

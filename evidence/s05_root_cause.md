@@ -1,5 +1,9 @@
 # Root-cause note — s05 eval FAIL (investigated Dec 5, 2026)
 
+> **Update, v2:** the correction suggested below is now registered as
+> `scenarios/v2/s05.json` and runs with `--suite v2`. The original file is
+> unchanged and still fails under `--suite v1`.
+
 **Scenario:** s05 "Unknown service alert — graceful insufficient-evidence
 report" (`scenarios/s05.json`, kind `unknown_service`, service
 `unknown-service-xyz`, pre-registered before the suite ran).

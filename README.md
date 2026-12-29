@@ -14,10 +14,31 @@ provider proposes this false cause so the rejection is visible during a run.
 ## Links
 
 - **Repo:** https://github.com/johnsonjr/zyrelyx-incident-agent
-- **Demo video:** `demo/demo-video.mp4` (179s, narrated, captioned;
-  production notes in `evidence/RECORDING_NOTES.md`)
-- **Live URL:** pending an authorized and verified Cloud Run deployment.
-- **Remediation status:** see [the QA checkpoint](.qa/CHECKPOINT.md).
+- **Judge access:** start the workspace yourself with one command, below. For
+  judging, Jan 1–8, 2027, the same container is shared from a Mac through a free
+  tunnel, and its address goes on the Devpost page. Hosting costs $0. See
+  [Local hosting](docs/LOCAL_HOSTING.md).
+- **Demo video:** `demo/demo-video.mp4` (179s, narrated, captioned). It shows
+  the first version, v1. Production notes are in `evidence/RECORDING_NOTES.md`.
+- **Measurements:** [v2 on the free stub](evidence/v2/), and
+  [v1 on a live model](evidence/eval_results_live_remediated.md).
+- **QA status:** see [the QA checkpoint](.qa/CHECKPOINT.md).
+
+## What v2 adds
+
+- **Judge workspace.** Pick an incident, add false claims and compare claimed
+  with observed values beside the evidence that decided each one.
+- **Counterfactual notes.** Every rejected claim says what would have to be true
+  for it to ship.
+- **Adaptive tool routing.** The alert picks the first tools, and the evidence
+  decides which others run. Skipped tools are listed with the reason.
+- **Fail-closed verifier.** Malformed claims are rejected with a reason and never
+  stop a run.
+- **Versioned expectations.** `--suite v2` corrects the one wrong `s05`
+  expectation. The original files are unchanged and still run as `--suite v1`.
+- **Durable state.** Traces and run limits are kept in SQLite (WAL mode) and
+  survive restarts.
+- **Free hosting.** One Compose command on ARM64 or AMD64, with no keys.
 
 ## Run it in a container
 
@@ -50,8 +71,10 @@ from the evidence.
 
 ## Status
 
-- Built fresh during the **Dec 1–7, 2026** Zyrelyx sprint window. No code from
-  any pre-window project.
+- Built within the official Zyrelyx Global AI Hackathon submission window,
+  **Dec 1–31, 2026**. No code from any pre-window project. The first version, v1,
+  is preserved on the branch `backup/submitted-v1-2026-12-05`. v2 was rebuilt
+  and polished from it, starting Dec 28.
 - `LLM_PROVIDER=stub` is the application and deployment default. It makes
   no external inference calls. `openrouter` defaults to
   `anthropic/claude-haiku-4.5`. `anthropic` defaults to `claude-haiku-5-5`.
@@ -117,6 +140,25 @@ used for every scenario. In both suites the harness adds the registered false
 claims to every run, and the suite fails if any of them ships or is missing
 from the rejected claims.
 
+Measure stub latency (no API calls):
+
+```bash
+.venv/bin/python -m eval.bench_latency --out /tmp/latency
+```
+
+It exits 1 if any run errors, returns the wrong result or passes a generous time
+limit. The recorded run, on a 4-CPU Linux x86_64 machine:
+
+| In-process run time | Runs | p50 | p95 | max |
+|---|---|---|---|---|
+| Core outage with three false claims | 100 | 4.29 ms | 4.46 ms | 12.61 ms |
+| The same, with two injected tool failures | 50 | 206.71 ms | 210.10 ms | 210.67 ms |
+
+About 200 ms of each failure run is deliberate waiting before retries. Verifying
+claims takes 0.68 ms at p50, half of it writing the counterfactual notes. HTTP
+and page rendering are not included. Per-stage times are in
+[the full report](evidence/v2/bench_latency.md).
+
 Run the pipeline once (CLI):
 
 ```bash
@@ -146,4 +188,5 @@ if it finds one.
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Licensed under the Apache License 2.0 (Apache-2.0). See [LICENSE](LICENSE).
+Third-party components are credited in [THIRD_PARTY.md](THIRD_PARTY.md).
