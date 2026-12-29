@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 import app.server as server
 from app import agents
+from app.demo import FALSE_CLAIMS
 from app.integrations.holmes import claims, evidence, recording
 from scripts import run_holmes_verified as runner
 
@@ -20,8 +21,9 @@ ROOT = Path(__file__).parent.parent
 OUTPUTS = evidence.captured()
 POOL = {"text": "The pool filled up.", "kind": "metric_change",
         "facts": {"metric": "pool_active", "from": 12, "to": 40}, "citations": ["metrics:pool"]}
-RUN = {"holmes_version": "0.50.0", "model": "openrouter/some/model", "recorded_at": "2026-12-29T18:00:00Z",
+RUN = {"holmes_version": "0.50.0", "model": "openrouter/some/model", "recorded_at": "2026-12-30T18:00:00Z",
        "model_calls": 3, "cost_usd": 0.0712, "finish_reason": "stop"}
+LIVE_RUN = ROOT / "evidence" / "holmes" / "2026-12-29T17-09-34Z-claude-sonnet-5.6"
 
 
 def _check(answer, opened=tuple(OUTPUTS), run=None):
@@ -138,6 +140,40 @@ def test_the_sample_is_labeled_and_takes_every_path_through_the_verifier():
     assert "diagnostic_scope" not in json.dumps(verdicts)
 
 
+def test_the_live_run_is_unchanged_and_its_verdicts_still_hold():
+    assert (recording.FOLDER / f"{LIVE_RUN.name}.json").read_bytes() == (LIVE_RUN / "recording.json").read_bytes()
+    saved = json.loads((LIVE_RUN / "verdicts.json").read_text())
+    now = recording.check(recording.load(LIVE_RUN / "recording.json"))
+    assert not saved["rejected"] and not now["rejected"] and not now["not_checked"]
+    # Not the report text, which the verifier may come to word differently.
+    assert [[claim[key] for key in ("claim_id", "claimed_text", "facts", "citations")] for claim in now["shipped"]] == [
+        [claim[key] for key in ("claim_id", "claimed_text", "facts", "citations")] for claim in saved["shipped"]]
+
+
+def test_every_live_claim_would_be_rejected_with_one_fact_or_citation_wrong():
+    live = recording.load(LIVE_RUN / "recording.json")
+    claimed = json.loads(live["answer"])["claims"]
+    pairs = [("checkout-api", "payments-api"), ("max_retries", "backoff_ms"), ("degraded", "healthy_throughout"),
+             ("error_rate_5xx_pct", "p99_ms"), ("pool_wait", "pool_active")]
+    swap = {**dict(pairs), **{b: a for a, b in pairs}, "retry_attempts_per_min": "pool_active"}
+    wrong = {"version": "v2.13.0", "time": "02:20:00", "value": "7", "from": 5000, "to": 9999,
+             "pattern": "OutOfMemory", "from_time": "02:20", "cause": "tls_expiry"}
+    changed = [{**claim, "facts": {**claim["facts"], name: swap.get(value) or wrong[name]}}
+               for claim in claimed for name, value in claim["facts"].items()]
+    changed += [{**claim, "citations": [oid for oid in claim["citations"] if oid != left_out]}
+                for claim in claimed for left_out in claim["citations"]]
+    verdicts = recording.check({**live, "answer": json.dumps({"claims": changed})})
+    assert len(claimed) == 12 and len(changed) == len(verdicts["rejected"]) == 47 and not verdicts["shipped"]
+
+
+def test_planted_claims_are_checked_with_holmess_and_do_not_change_its_verdicts():
+    live = recording.load(LIVE_RUN / "recording.json")
+    alone, together = recording.check(live), recording.check(live, FALSE_CLAIMS)
+    assert together["shipped"] == alone["shipped"]
+    assert _codes(together) == {"demo-tls": "unsupported_root_cause", "demo-fabcite": "unknown_evidence",
+                                "demo-wrongnum": "unsupported_facts"}
+
+
 @pytest.mark.parametrize("change, problem", [
     ({"label": recording.LIVE}, "the label"),
     ({"run": RUN}, "the label"),
@@ -226,15 +262,36 @@ def test_holmes_stays_optional():
 
 # ---------------------------------------------------------------- the page
 
-def test_the_page_shows_the_label_and_every_verdict():
-    client = TestClient(server.app)
-    assert 'href="/holmes"' in client.get("/").text
-    page = client.get("/holmes").text
-    assert f"Shown here: {recording.SYNTHETIC}." in page and "No agent or model was involved." in page
-    assert page.count(">Shipped</span>") == 7 and page.count(">Rejected</span>") == 5
-    assert ">Synthetic</span>" in page and ">Holmes</span>" not in page
+def _page(url):
+    page = TestClient(server.app).get(url).text
     ids = re.findall(r'id="([^"]+)"', page)
     assert len(ids) == len(set(ids)) and set(re.findall(r'href="#([^"]+)"', page)) <= set(ids)
+    return page
+
+
+def test_the_page_opens_with_the_live_run_and_offers_the_sample():
+    assert 'href="/holmes"' in _page("/")
+    page = _page("/holmes")
+    assert ("Shown here: live HolmesGPT 0.50.0 run, Dec 29, 2026, claude-sonnet-5.6 via OpenRouter, $0.0465<" in page
+            and f"Also recorded: {recording.SYNTHETIC}<" in page)
+    assert page.count(">Holmes</span>") == page.count(">Shipped</span>") == 12
+    assert "None of Holmes" in page and ">Rejected</span>" not in page and ">Synthetic</span>" not in page
+
+
+def test_the_page_can_plant_false_claims_beside_holmess():
+    page = _page("/holmes?planted=1")
+    assert page.count(">Holmes</span>") == page.count(">Shipped</span>") == 12
+    assert page.count(">Planted, not from Holmes</span>") == page.count(">Rejected</span>") == 3
+    assert "<dt>Rejected</dt><dd>0</dd>" in page and "<dt>Planted claims rejected</dt><dd>3 of 3</dd>" in page
+    assert "Planted" not in _page("/holmes")
+
+
+def test_the_sample_is_never_shown_as_holmess_work():
+    page = _page("/holmes?recording=synthetic_sample")
+    assert f"Shown here: {recording.SYNTHETIC}<" in page and "No agent or model was involved." in page
+    assert page.count(">Shipped</span>") == 7 and page.count(">Rejected</span>") == 5
+    assert page.count(">Synthetic</span>") == 12 and ">Holmes</span>" not in page and "Holmes wrote" not in page
+    assert page == _page("/holmes?recording=synthetic_sample&planted=1")
 
 
 @pytest.mark.parametrize("name", [path.stem for path in sorted(recording.FOLDER.glob("*.json"))])
@@ -244,11 +301,11 @@ def test_every_committed_recording_can_be_shown(name):
 
 def test_a_live_recording_is_shown_first_and_the_sample_stays_selectable(folder):
     hostile = {**POOL, "text": "<script>alert(1)</script>", "citations": ["<img src=x>"]}
-    (folder / "2026-12-29T18-00-00Z-model.json").write_text(
+    (folder / "2026-12-30T18-00-00Z-model.json").write_text(
         json.dumps(recording.new(json.dumps({"claims": [POOL, hostile]}), list(OUTPUTS), RUN)))
     client = TestClient(server.app)
     page = client.get("/holmes").text
-    assert "Shown here: live Holmes run." in page and "Model calls: 3. Cost: $0.0712." in page and ">Holmes</span>" in page
+    assert "Shown here: live HolmesGPT 0.50.0 run, Dec 30, 2026, model via OpenRouter, $0.0712<" in page
     assert "<script>alert" not in page and "<img" not in page and "&lt;script&gt;alert" in page
     assert 'href="/holmes?recording=synthetic_sample"' in page
     assert recording.SYNTHETIC in client.get("/holmes?recording=synthetic_sample").text

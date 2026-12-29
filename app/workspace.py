@@ -177,7 +177,7 @@ def render_home() -> str:
               quick("/demo/run", "Run the incident", "secondary"), class_="actions"),
            class_="hero"),
         el("p", "Another agent, same verifier: ", el("a", "Holmes (recorded)", href="/holmes"),
-           ". Each recording says if it is a live HolmesGPT run or a synthetic sample."),
+           ". A live HolmesGPT run, checked claim by claim."),
         el("h2", "Set up your own run"),
         _form(Selection()))
 

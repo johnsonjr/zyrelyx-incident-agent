@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
+from datetime import datetime
 from pathlib import Path
 
 from app import agents
@@ -60,14 +62,19 @@ def _problem(recording) -> str | None:
     return None
 
 
-def check(recording: dict) -> dict:
-    """The verifier's decision on each claim, from the evidence Holmes opened and no more."""
+def check(recording: dict, planted: Iterable[agents.Claim] = ()) -> dict:
+    """The verifier's decision on each claim, from the evidence Holmes opened and no more.
+
+    `planted` claims join Holmes's in the same call to the verifier. They keep
+    their own ids, which is how the two are told apart.
+    """
     outputs = captured()
     opened = {oid: outputs[oid] for oid in outputs if oid in recording["evidence_opened"]}
     unopened = dict.fromkeys((oid for oid in outputs if oid not in opened), "Holmes never opened it")
     answer = read_answer(recording["answer"])
-    wrote = {claim.id: claim.text for claim in answer.claims}
-    shipped, rejected = agents.verify_all(answer.claims, opened, unopened)
+    claims = [*answer.claims, *planted]
+    wrote = {claim.id: claim.text for claim in claims}
+    shipped, rejected = agents.verify_all(claims, opened, unopened)
     return {
         "label": recording["label"], "incident": recording["incident"], "run": recording["run"],
         "evidence_opened": list(opened), "evidence_not_opened": list(unopened),
@@ -88,9 +95,19 @@ def _what_would_change(claim: dict, opened: dict, unopened: dict) -> dict:
     return note
 
 
+def title(recording: dict) -> str:
+    """What the recording is, in one line. Live runs always go through OpenRouter."""
+    run = recording["run"]
+    if run is None:
+        return recording["label"]
+    day = datetime.strptime(run["recorded_at"], "%Y-%m-%dT%H:%M:%SZ")
+    return (f"live HolmesGPT {run['holmes_version']} run, {day:%b} {day.day}, {day.year}, "
+            f"{run['model'].rsplit('/', 1)[-1]} via OpenRouter, ${run['cost_usd']:.4f}")
+
+
 def describe_run(run: dict | None) -> str:
     if run is None:
-        return "No agent or model was involved. The answer was written by hand to test the adapter and the verifier."
+        return "No agent or model was involved. The answer was written by hand, with wrong and uncited claims on purpose."
     return (f"HolmesGPT {run['holmes_version']} with {run['model']}, {run['recorded_at']}. "
             f"Model calls: {run['model_calls']}. Cost: ${run['cost_usd']:.4f}.")
 
