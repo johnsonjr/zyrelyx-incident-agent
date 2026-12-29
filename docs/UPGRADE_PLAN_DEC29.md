@@ -137,8 +137,42 @@ all read the same checks, so they cannot disagree.
 - Relaxing the exact-citation rule. The prompt now states the rule instead.
 - New dependencies.
 
+## What changed while building
+
+- **Three models instead of one.** JJ chose the models after this plan was written.
+  The live evaluation runs `anthropic/claude-sonnet-5.6`, `google/gemini-helium` and
+  `openai/gpt-6.2-sol` in that order under one $1.00 budget.
+  `anthropic/claude-haiku-4.5` is an optional baseline.
+- **Longer output limits.** Those models reason before they answer, and that counts
+  as output. Triage may use 1,500 tokens and drafting 4,000. The draft prompt also
+  asks for at most 12 claims and gets health evidence in a shorter form.
+- **A price cap was not enough.** By default OpenRouter may send a request to a
+  provider that ignores the output limit, which breaks the worst-case sum. Every
+  request now goes only to providers that support what it sets.
+- **Seven scenarios by default, not all of them.** The rest repeat a prompt, only
+  reword the alert or call no model.
+- **An offline check was added.** `python -m eval.live_run --check` verifies saved
+  results again without a key.
+- **Two rules got stricter.** Missing database readings and a surge both have to last
+  three minutes, because one or two can be a slow collector or a blip.
+- **The router looks once more before it stops early.** It now checks the health of
+  the service named in the alert first.
+- **One breaker check was wrong, and was changed after it failed.** It alters one fact
+  at a time and first caught 89 of 93. The other four numbers were 28 to 32% too high,
+  which the documented tolerance allows, so the verifier was right. Altered numbers
+  are now more than double the true one. The check also requires at least 90 attempts
+  instead of 100, because there are only 93 facts to change.
+
 ## Before, measured on `5da3bd5`
 
 508 tests pass. Suite v2 passes 10 of 10 and v1 passes 9 of 10. The breaker catches
 10 of 10. The answer key ships 0 of 4,780 false claims and all 1,520 true ones. A plain
 core-outage run ships 9 claims and rejects 3, and a false alarm ships 1 and rejects 11.
+
+## After, on the stub
+
+Suite v3 passes 15 of 15, v2 passes 10 of 10 and v1 still passes 9 of 10. The breaker
+catches 10 of 10 false claims and 93 of 93 altered facts, and judges all 16 pairs of
+cause and incident correctly. The answer key ships 0 of 9,483 false claims and all
+2,929 true ones. A plain retry-storm run, called core outage before, ships 12 claims
+and rejects none. A false alarm ships 5 and rejects none.
