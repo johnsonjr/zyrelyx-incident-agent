@@ -1,5 +1,8 @@
 # CODEX QA REPORT — Zyrelyx submission, published-GitHub-state audit
 
+> **Historical record.** This audits v1 at commit `cf8c24b` and is kept as
+> written. For the current build, see [the QA checkpoint](.qa/CHECKPOINT.md).
+
 **Date:** Sat Dec 5, 2026 (~11:05 AM EST) · **Auditor:** Codex-driven QA lane (independent of the build swarm)
 **Target:** the **published** repo — a fresh `gh repo clone` of `github.com/johnsonjr/zyrelyx-incident-agent`, HEAD **`cf8c24b`** ("QA should-fixes #6/#7…"), verified via `git rev-parse HEAD` = `cf8c24bffc010f2d8980d3b49d2cfb3e27a7b680`.
 **Delta focus:** this pass audits the GitHub state judges will actually see. It does not repeat `QA_READINESS.md` (the local-copy audit); it verifies the published tree, confirms the QA text fixes landed in it, and covers one lane the earlier audit never checked (CI). Known external gaps from `QA_READINESS.md` (no live deployment yet, Devpost video field empty, form steps 3–5) are unchanged and out of scope here.

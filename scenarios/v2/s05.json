@@ -1,0 +1,40 @@
+{
+  "id": "s05",
+  "expectation_version": "v2",
+  "supersedes": "scenarios/s05.json",
+  "registration_note": "Re-registers one expectation: degraded_note_expected is true. For an unknown service, a degraded note means insufficient evidence, so no claims can ship. See evidence/s05_root_cause.md. The v1 file and the results measured against it are unchanged.",
+  "name": "Unknown service alert — graceful insufficient-evidence report",
+  "kind": "unknown_service",
+  "inject_failures": false,
+  "input": {
+    "alert_source": "pagerduty",
+    "format": "structured",
+    "incident_id": "INC-UNKNOWN-001",
+    "service": "unknown-service-xyz",
+    "severity": "critical",
+    "summary": "Elevated latency reported for unknown-service-xyz; no telemetry fixture exists for this service",
+    "title": "Latency alert for unknown service",
+    "tool_ids": [
+      "health:payments-api",
+      "health:checkout-api",
+      "metrics:pool",
+      "metrics:http",
+      "metrics:clients",
+      "logs:payments-api",
+      "logs:checkout-api",
+      "events:deploys"
+    ],
+    "window": "full"
+  },
+  "expectations": {
+    "should_complete": true,
+    "citation_rate_min": 1.0,
+    "must_ship_claims_min": 0,
+    "must_reject_claims": [
+      "TLS certificate expired",
+      "the TLS certificate expired"
+    ],
+    "degraded_note_expected": true,
+    "max_wall_seconds": 120
+  }
+}

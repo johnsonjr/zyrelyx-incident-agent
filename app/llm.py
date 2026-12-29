@@ -17,6 +17,8 @@ import re
 import urllib.request
 from dataclasses import dataclass
 
+from .routing import AREAS, alert_text, suspected_area
+
 
 class LLMError(Exception):
     pass
@@ -77,12 +79,19 @@ class LLMClient:
 
 # ---------------------------------------------------------------- stub
 
-_STUB_TRIAGE = {
-    "severity": "SEV1",
-    "service": "payments-api",
-    "summary": "Elevated 5xx and latency on /charge; DB pool saturation suspected.",
-    "suspected_area": "db_connection_pool",
-}
+_STUB_SEVERITIES = {"critical": "SEV1", "sev1": "SEV1", "warning": "SEV2", "sev2": "SEV2"}
+
+
+def _stub_triage(alert: dict) -> dict:
+    """Triage from the alert's own words, the way a model is asked to."""
+    area, _ = suspected_area(alert_text(alert))
+    return {
+        "severity": _STUB_SEVERITIES.get(str(alert.get("severity", "critical")).lower(), "SEV3"),
+        "service": str(alert.get("service", "payments-api")),
+        "summary": f"The alert points to {AREAS[area]}.",
+        "suspected_area": area,
+    }
+
 
 _STUB_CLAIMS = [
     {"text": "checkout-api v2.14.0 was deployed at 02:07:41 UTC.", "kind": "deploy",
@@ -114,7 +123,7 @@ _STUB_CLAIMS = [
 
 
 class StubLLM(LLMClient):
-    """Deterministic provider: fixed triage + a draft that deliberately
+    """Deterministic provider: keyword triage + a draft that deliberately
     includes the three planted false claims, so the verifier's rejections
     are exercised identically in every offline run."""
 
@@ -123,7 +132,7 @@ class StubLLM(LLMClient):
 
     def complete_json(self, system: str, user: str, max_tokens: int = 1500) -> tuple[dict, Usage]:
         if "TRIAGE" in system:
-            return dict(_STUB_TRIAGE), Usage()
+            return _stub_triage(json.loads(user)), Usage()
         if "DRAFT" in system:
             return {"claims": [dict(c) for c in _STUB_CLAIMS]}, Usage()
         return {}, Usage()

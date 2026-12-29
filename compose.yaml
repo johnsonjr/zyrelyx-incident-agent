@@ -1,0 +1,35 @@
+# Free local hosting for judges: docker compose up --build
+# See docs/LOCAL_HOSTING.md.
+name: verified-incident-response
+
+services:
+  app:
+    build: .
+    image: verified-incident-response:local
+    restart: unless-stopped
+    ports:
+      # This machine only. A tunnel running here still reaches it; the LAN does not.
+      - "127.0.0.1:8080:8080"
+    environment:
+      # Fixed values, so nothing in your shell or .env can turn on a paid provider.
+      # Do not add RUN_API_TOKEN: judges' browsers cannot send it and would get 401s.
+      LLM_PROVIDER: stub
+      TRACE_DB_PATH: /data/traces.db
+    volumes:
+      - traces:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  traces:

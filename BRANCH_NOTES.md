@@ -1,0 +1,41 @@
+# Branch notes: the v2 rebuild
+
+- **Branch:** `cursor/rebuild-v2-polish-09f6`, reviewed in
+  [pull request #1](https://github.com/johnsonjr/zyrelyx-incident-agent/pull/1)
+  against `main`.
+- **Starting point:** v1, commit `7329cb5`. The same commit is preserved on
+  `backup/submitted-v1-2026-12-05`.
+- **Window:** built within the official Dec 1–31, 2026 submission window.
+- **Spend:** $0. Every v2 run, test and measurement used the deterministic stub.
+
+## What changed
+
+| Bolt | Change |
+|---|---|
+| B01 | One-click judge demo with false-claim injection, a guard against evals that ship nothing, and the Apache-2.0 license |
+| B02 | Verifier rejects malformed claims instead of raising. Reports carry the exact evidence checked. `s05` expectations versioned |
+| B03 | Judge workspace: scenario picker, custom claims, claimed vs. observed values, evidence viewer |
+| B04 | Non-root container, one-command Compose, smoke check, OrbStack and tunnel guide |
+| B05 | Traces and run limits in SQLite (WAL mode) that survive locks and restarts |
+| B06 | CI on pull requests: tests, both eval suites, breaker, container and ARM64 build |
+| B07 | Adaptive tool routing with a recorded reason for every tool called or skipped |
+| B08 | Counterfactual notes on every rejected claim |
+| B09 | Stub latency benchmark, also run in CI |
+| B14 | Documentation and license consistency |
+
+The pull request describes each change and how it was checked.
+
+## API changes since v1
+
+- `POST /run` reports gain `tool_outputs`, `routing_decisions`, `stages`,
+  `trace_id`, `degraded_notes` and `claims_injected`.
+- Rejected claims gain `citations`, `facts`, `reason_code` and `counterfactual`.
+- **Tool calls are adaptive by default**, so `tool_outputs` can hold fewer than
+  eight outputs. Send `diagnostic_scope: "full"` to call every tool.
+- `/` is now the judge workspace. `/health`, `/run` and `/traces` keep their paths.
+
+## Eval results against v1
+
+The original suite gives the same rates as v1 on the stub: E1 1.0, E2 1.0 and
+E5 0.9, with `s05` failing as registered. No threshold or v1 scenario file was
+changed. Reports are in [evidence/v2](evidence/v2/).

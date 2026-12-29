@@ -1,11 +1,17 @@
-# Deploy Runbook — Zyrelyx Incident Agent
+# Cloud Run runbook (optional)
 
-> **Status: Deployment has NOT been run yet; it is blocked on JJ's GCP billing card.**
+> **v2 is not deployed to Cloud Run.** Judges use the free Compose and tunnel
+> setup in [docs/LOCAL_HOSTING.md](docs/LOCAL_HOSTING.md). v1 ran on Cloud Run
+> from Dec 5, 2026 and no longer responds; see
+> [evidence/DEPLOYMENT.md](evidence/DEPLOYMENT.md).
+
+Follow this only to host v2 on Google Cloud. It needs a billing account and can
+cost money.
 
 ## Prerequisites
 
 - `gcloud` CLI installed and authenticated (`gcloud auth login`, `gcloud config set project <PROJECT_ID>`)
-- GCP project with billing enabled — **requires a billing account with a card on file (JJ action)**. Expected charge is $0 on the Cloud Run free tier at the configured scale-to-zero settings.
+- GCP project with billing enabled, which requires a card on file. The script scales to zero when idle. Check current Cloud Run pricing before you deploy.
 - No API key needed for the default stub deploy.
 
 ## Deploy
@@ -15,8 +21,8 @@
 ```
 
 The script deploys the public stub demo with up to two Cloud Run instances.
-It sets `LLM_PROVIDER=stub`. The rate and concurrency limits apply to each
-server process. After deployment, verify `GET /health`, run `POST /run` and
+It sets `LLM_PROVIDER=stub`. Run limits apply to each instance
+separately. After deployment, verify `GET /health`, run `POST /run` and
 inspect the corresponding trace through `GET /traces/{id}`. Verify the
 published URL from a fresh session before adding it to Devpost.
 
@@ -34,16 +40,16 @@ Direct Anthropic defaults to `claude-haiku-5-5`. OpenRouter defaults to
 `anthropic/claude-haiku-4.5`. Set `LLM_MODEL` to override the relevant default.
 
 Trace reads are public on the demo deployment. Use synthetic alerts and
-telemetry. The default store is process-local. Set `TRACE_DB_PATH` on a
-persistent SQLite-compatible volume if restart retention is required.
+telemetry. The image stores traces and run counts in `/data`, which on Cloud Run
+is lost when the instance stops. The files use SQLite WAL mode, which needs a
+local disk: the app refuses to start if `/data` can't support it, and network
+file shares are not safe for it.
 
-## Judging week option (Dec 8–12)
+## Avoiding cold starts during judging (Jan 1–8, 2027)
 
-To avoid cold starts while judges are evaluating, pin one warm instance for Dec 8–12 only:
-
-- Edit `deploy.sh`: change `--min-instances 0` to `--min-instances 1`, then run `./deploy.sh`.
-- Cost: ≈$1.62 for the week at 1 CPU / 512Mi.
-- **After Dec 13:** set `--min-instances` back to `0` and redeploy, so the service returns to scale-to-zero ($0 idle).
+Change `--min-instances 0` to `--min-instances 1` in `deploy.sh` and deploy
+again. A warm instance is billed for as long as it runs, so set it back to `0`
+and redeploy after Jan 8.
 
 ## Rollback
 

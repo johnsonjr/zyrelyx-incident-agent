@@ -1,40 +1,51 @@
-# Live deployment — verification record
+# Hosting record
 
-Deployed and verified Dec 5, 2026, ~23:30 EST (fresh session, public URL).
+## v2: free local hosting (current)
 
-## Service
+Judges reach v2 through a Docker Compose stack on a Mac, shared by a free tunnel.
+There is no cloud project, API key or bill. Setup, sharing and troubleshooting
+are in [docs/LOCAL_HOSTING.md](../docs/LOCAL_HOSTING.md).
 
-- **Live URL:** https://zyrelyx-incident-agent-651095413251.us-central1.run.app
-- **Platform:** Google Cloud Run, region `us-central1`
-- **Project:** `silicon-bivouac-204111` ("My First Project")
-- **Revision:** `zyrelyx-incident-agent-00001-7qx`
-- **Deployed source:** GitHub `main` commit `ea4b3b1`, deployed from a clean
-  clone of the public repo (github.com/johnsonjr/zyrelyx-incident-agent)
+```sh
+docker compose up --build --detach --wait
+python3 scripts/smoke_check.py
+```
 
-## Configuration
+The Compose stack always runs the deterministic stub and needs no login. It includes
+the judge workspace with claimed vs. observed values, counterfactual notes on
+rejected claims, adaptive tool routing, and traces and run limits that survive
+restarts. The versioned `s05` suite (`--suite v2`) runs from the repository, not
+the container.
 
-- 1 vCPU / 512 Mi memory, min-instances 0 (scale-to-zero), max-instances 1
-- Public default: `LLM_PROVIDER=stub` — the deployment serves the
-  deterministic pipeline, so anyone can run it freely; the live-LLM route
-  and its measurements are documented in this repo's evidence files.
-- **max-instances note (discrepancy + resolution):** the repo's committed
-  `deploy.sh` passes `--max-instances 2`. The approved plan caps the public
-  service at 1, so the deploy was run from the clean clone with the flag set
-  to `--max-instances 1`. The committed script was deliberately left
-  untouched on the frozen main; the running service is capped at 1.
+| Check | Where | Result |
+|---|---|---|
+| Compose stack becomes healthy | Linux AMD64, and CI on every pull request update | Pass |
+| Smoke check: health, stub badge, a run with its saved trace, three false claims rejected | Same | 4 of 4 |
+| Trace still served after the container is replaced | Same | Pass |
+| ARM64 image builds and the app loads | CI, under emulation | Pass |
+| OrbStack on a real Mac, and the public tunnel | | **Not tested yet** |
 
-## Fresh-session verification (Dec 5, 2026, ~23:30 EST)
+Before sharing the tunnel address, run the smoke check against it from another
+network, as the guide describes.
+
+## v1: Google Cloud Run (retired)
+
+v1 was deployed to Cloud Run in `us-central1` on Dec 5, 2026, from `main` commit
+`ea4b3b1`, with the deterministic stub, 1 vCPU, 512 MiB and at most one instance.
+
+**It no longer responds.** On Dec 29, 2026, at around 01:05 UTC, all 11
+requests over about a minute returned HTTP 503 or 500. Its address has been removed from the docs,
+and nothing in v2 depends on it.
+
+These checks were made from a fresh session on Dec 5, 2026, at about 23:30 EST:
 
 | Check | Result |
 |---|---|
 | `GET /` | 200 |
 | `GET /health` | ok |
-| `POST /run` (base alert) | 200 in 0.48s — **9 cited claims shipped, 3 rejected** |
-| `GET /traces` | lists the run's trace (16 spans) |
+| `POST /run` (base alert) | 200 in 0.48s, 9 cited claims shipped, 3 rejected |
+| `GET /traces` | listed the run's trace (16 spans) |
 | `GET /traces/{trace_id}` | 200 |
 
-The 3 rejected claims include the planted TLS-certificate decoy: the report
-draft claimed the certificate had expired; the verifier rejected it because
-the cited evidence is a warning that the certificate **expires in 29 days**.
-The rejection — the centre of this entry — can be triggered live on the
-public deployment, not just read about in the evidence files.
+One rejected claim was the planted TLS decoy. The draft said the certificate had
+expired, but the cited evidence is a warning that it **expires in 29 days**.

@@ -1,15 +1,65 @@
 # Third-party disclosure
 
-All core application code, prompts and agent logic were developed during the
-Dec 1–7, 2026 sprint window. Third-party libraries/APIs used:
+This project is licensed under the Apache License 2.0 (Apache-2.0); see
+[LICENSE](LICENSE). The components below keep their own licenses.
 
-| Library/API | Licence | Used for |
+All core application code, prompts and agent logic were developed within the
+official Zyrelyx Global AI Hackathon submission window, Dec 1–31, 2026. The first
+version, v1, is preserved on the branch `backup/submitted-v1-2026-12-05`. v2 was
+rebuilt and polished from it in the same window.
+
+## In the application and its container image
+
+Versions are pinned in `requirements.txt`.
+
+| Package | License | Used for |
 |---|---|---|
-| fastapi | MIT | HTTP API + status/traces pages |
+| fastapi | MIT | HTTP API and server-rendered pages |
+| opentelemetry-api | Apache-2.0 | Trace and span API |
+| opentelemetry-sdk | Apache-2.0 | Tracing and trace export |
 | uvicorn | BSD-3-Clause | ASGI server |
-| opentelemetry-api | Apache-2.0 | Trace/span API |
-| opentelemetry-sdk | Apache-2.0 | In-memory tracing + trace export |
-| pytest | MIT | Test suite |
+| annotated-doc | MIT | Installed with the packages above |
+| annotated-types | MIT | Installed with the packages above |
+| anyio | MIT | Installed with the packages above |
+| click | BSD-3-Clause | Installed with the packages above |
+| h11 | MIT | Installed with the packages above |
+| httptools | MIT | Installed with the packages above |
+| idna | BSD-3-Clause | Installed with the packages above |
+| opentelemetry-semantic-conventions | Apache-2.0 | Installed with the packages above |
+| pydantic | MIT | Installed with the packages above |
+| pydantic_core | MIT | Installed with the packages above |
+| python-dotenv | BSD-3-Clause | Installed with the packages above |
+| PyYAML | MIT | Installed with uvicorn; also reads the CI and Compose files in tests |
+| starlette | BSD-3-Clause | Installed with the packages above |
+| typing-inspection | MIT | Installed with the packages above |
+| typing_extensions | PSF-2.0 | Installed with the packages above |
+| uvloop | MIT or Apache-2.0 | Installed with the packages above |
+| watchfiles | MIT | Installed with the packages above |
+| websockets | BSD-3-Clause | Installed with the packages above |
+
+The image is built on the official `python:3.12-slim` image, which contains
+Python (PSF-2.0) and Debian packages under their own licenses.
+
+## Tests only
+
+Versions are pinned in `requirements-dev.txt`. The image does not contain them.
+
+| Package | License | Used for |
+|---|---|---|
 | httpx | BSD-3-Clause | Test client for the API |
-| OpenRouter API | Commercial API | Live LLM route (Claude Haiku 4.5), only when a key is configured |
-| Anthropic Claude API | Commercial API | Optional direct LLM route (Claude Haiku 5.5), only when a key is configured |
+| pytest | MIT | Test suite |
+| certifi | MPL-2.0 | Installed with the packages above |
+| httpcore | BSD-3-Clause | Installed with the packages above |
+| iniconfig | MIT | Installed with the packages above |
+| packaging | Apache-2.0 OR BSD-2-Clause | Installed with the packages above |
+| pluggy | MIT | Installed with the packages above |
+| Pygments | BSD-2-Clause | Installed with the packages above |
+
+## External services
+
+| Service | Terms | Used for |
+|---|---|---|
+| OpenRouter API | Commercial API | Optional live model route (Claude Haiku 4.5), only when a key is configured |
+| Anthropic Claude API | Commercial API | Optional direct model route (Claude Haiku 5.5), only when a key is configured |
+
+The judge workspace, container and CI use neither service.

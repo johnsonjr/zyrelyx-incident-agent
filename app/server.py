@@ -1,56 +1,70 @@
-"""HTTP surface: status page, POST /run, /traces pages."""
+"""HTTP surface: judge workspace, POST /run, /traces pages."""
 from __future__ import annotations
 
 import asyncio
 import hmac
 import json
+import logging
 import math
 import os
 import re
-import time
-from collections import deque
-from threading import Lock
+import sqlite3
+from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import parse_qsl
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from . import tracing
 from starlette.concurrency import run_in_threadpool
 
+from .agents import Claim
+from .demo import FALSE_CLAIMS, FIELDS, TEMPLATES, custom_claim
+from .limits import LimitReached, database_path, run_limiters
 from .llm import LLMError, get_client
-from .pipeline import BASE_ALERT, DIAGNOSTIC_SCOPES, run_incident
+from .pipeline import BASE_ALERT, run_incident
+from .routing import SCOPES
+from .scenarios import alert_for
+from .workspace import (INJECTIONS, SCENARIOS, TOOL_CHOICES, Selection, render_error, render_home,
+                        render_report_page)
 
-app = FastAPI(title="Verified Incident Response")
+_LOG = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def _lifespan(_):
+    yield
+    tracing.STORE.shutdown()
+
+
+app = FastAPI(title="Verified Incident Response", lifespan=_lifespan)
+app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
 _MAX_BODY = 8192
-_MAX_RUNS_PER_MINUTE = 15
-_MAX_ACTIVE = 2
-_RUN_LOCK = Lock()
-_RUN_STARTS: deque[float] = deque()
-_active_runs = 0
+_MAX_FORM = 16384
+LIMITERS = run_limiters(database_path())
 _HHMM = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
 
-_HOME = """<!doctype html>
-<html><head><title>Verified Incident Response</title></head>
-<body>
-<h1>Verified Incident Response</h1>
-<p>A verification-first multi-agent on-call copilot. Every claim in its
-incident reports cites a tool-output id, and a verifier agent rejects any
-claim the evidence does not support.</p>
-<p>Demo scenario (synthetic telemetry): <b>INC-001-payments-pool</b> —
-"Retry storm drowns the payments DB pool".</p>
-<ul>
-<li><form method="post" action="/run"><button type="submit">Run the scripted incident</button></form></li>
-<li><a href="/traces">/traces</a> — recent incident traces</li>
-<li><a href="/health">/health</a></li>
-</ul>
-</body></html>"""
+# No inline script or style is used, so none is allowed to run.
+_HTML_HEADERS = {
+    "Content-Security-Policy": ("default-src 'none'; style-src 'self'; script-src 'self'; "
+                                "img-src 'self'; form-action 'self'; base-uri 'none'; "
+                                "frame-ancestors 'none'"),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+def _html(page: str, status: int = 200, headers: dict | None = None) -> HTMLResponse:
+    return HTMLResponse(page, status_code=status, headers={**(headers or {}), **_HTML_HEADERS})
 
 
 @app.get("/", response_class=HTMLResponse)
 def home():
-    return _HOME
+    return _html(render_home())
 
 
 @app.get("/health")
@@ -69,16 +83,21 @@ def _finite_float(value: str) -> float:
     return result
 
 
-async def _read_alert(request: Request) -> dict:
+async def _read_body(request: Request, limit: int) -> bytes:
     body = bytearray()
     try:
         async with asyncio.timeout(3):
             async for chunk in request.stream():
-                if len(body) + len(chunk) > _MAX_BODY:
-                    raise HTTPException(413, "Alert body too large")
+                if len(body) + len(chunk) > limit:
+                    raise HTTPException(413, "Request body too large")
                 body.extend(chunk)
     except TimeoutError as e:
-        raise HTTPException(408, "Alert body timed out") from e
+        raise HTTPException(408, "Request body timed out") from e
+    return bytes(body)
+
+
+async def _read_alert(request: Request) -> dict:
+    body = await _read_body(request, _MAX_BODY)
     if not body:
         return BASE_ALERT
     try:
@@ -90,8 +109,8 @@ async def _read_alert(request: Request) -> dict:
     for key in ("service", "severity", "signal", "source", "raw"):
         if key in alert and (not isinstance(alert[key], str) or len(alert[key]) > 2000):
             raise HTTPException(422, f"Invalid {key}")
-    scope = alert.get("diagnostic_scope", "full")
-    if not isinstance(scope, str) or scope not in DIAGNOSTIC_SCOPES:
+    scope = alert.get("diagnostic_scope", "adaptive")
+    if not isinstance(scope, str) or scope not in SCOPES:
         raise HTTPException(422, "Invalid diagnostic scope")
     if "window" in alert:
         window = alert["window"]
@@ -102,23 +121,111 @@ async def _read_alert(request: Request) -> dict:
     return alert
 
 
-def _run_guarded(alert: dict, provider: str) -> dict:
-    global _active_runs
-    with _RUN_LOCK:
-        now = time.monotonic()
-        while _RUN_STARTS and _RUN_STARTS[0] <= now - 60:
-            _RUN_STARTS.popleft()
-        if _active_runs >= _MAX_ACTIVE or len(_RUN_STARTS) >= _MAX_RUNS_PER_MINUTE:
-            raise HTTPException(429, "Incident run capacity reached", headers={"Retry-After": "60"})
-        _RUN_STARTS.append(now)
-        _active_runs += 1
+def _run_guarded(alert: dict, provider: str, **options) -> dict:
+    limiter = LIMITERS["stub" if provider == "stub" else "live"]
     try:
-        return run_incident(alert, client=get_client(provider))
+        with limiter.slot():
+            return run_incident(alert, client=get_client(provider), **options)
+    except LimitReached as e:
+        raise HTTPException(429, str(e), headers={"Retry-After": str(e.retry_after)}) from e
+    except sqlite3.Error as e:
+        _LOG.exception("Run refused: the run limit could not be checked")
+        raise HTTPException(503, "The run limit could not be checked. Try again in a few seconds.",
+                            headers={"Retry-After": "5"}) from e
     except LLMError as e:
         raise HTTPException(503, "Incident provider unavailable") from e
-    finally:
-        with _RUN_LOCK:
-            _active_runs -= 1
+
+
+def _check_demo_token(request: Request):
+    """The demo always runs the stub, so no provider auth is involved —
+    but if an operator configured a run token, the demo honours it exactly
+    like /run does. Provider modes keep their fail-closed behaviour on
+    /run itself; nothing here weakens it."""
+    token = os.environ.get("RUN_API_TOKEN")
+    if token and not hmac.compare_digest(
+            request.headers.get("authorization", "").encode(), f"Bearer {token}".encode()):
+        raise HTTPException(401, "Valid run token required", headers={"WWW-Authenticate": "Bearer"})
+
+
+def _parse_form(body: bytes) -> tuple[Selection, list[Claim]]:
+    """The workspace form as a selection plus the claims to inject. Anything
+    unexpected is refused; claim contents are left to the verifier."""
+    try:
+        pairs = parse_qsl(body.decode("ascii"), keep_blank_values=True, strict_parsing=True,
+                          errors="strict", max_num_fields=60)
+    except ValueError as e:
+        raise HTTPException(422, "The form could not be read.") from e
+    form = dict(pairs)
+    if len(form) != len(pairs) or not form.keys() <= {"scenario", "inject", "claim_type", "scope"} | FIELDS:
+        raise HTTPException(422, "The form has repeated or unknown fields.")
+    scenario, inject = form.get("scenario"), form.get("inject")
+    if scenario not in SCENARIOS or inject not in INJECTIONS:
+        raise HTTPException(422, "Choose one of the listed scenarios and false-claim options.")
+    scope = form.get("scope", "adaptive")
+    if scope not in TOOL_CHOICES:
+        raise HTTPException(422, "Choose one of the listed tool options.")
+    if inject != "custom":
+        return Selection(scenario, inject, scope=scope), FALSE_CLAIMS if inject == "preset" else []
+    kind = form.get("claim_type")
+    if kind not in TEMPLATES:
+        raise HTTPException(422, "Choose one of the listed kinds of claim.")
+    try:
+        claim = custom_claim(kind, form)
+    except KeyError as e:
+        raise HTTPException(422, "Some fields for this kind of claim are missing.") from e
+    values = {name: form[name] for name in FIELDS & form.keys()}
+    return Selection(scenario, inject, kind, values, scope), [claim]
+
+
+async def _run_page(request: Request, prepare) -> HTMLResponse:
+    """Run a stub incident and render it, or render why it did not run."""
+    try:
+        _check_demo_token(request)
+        selection, alert, options = await prepare()
+        claims = options.get("extra_claims") or []
+        report = await run_in_threadpool(_run_guarded, alert, "stub", **options)
+    except HTTPException as e:
+        return _html(render_error(e.status_code, e.detail), e.status_code, e.headers)
+    try:
+        trace = await run_in_threadpool(tracing.get_trace, report["trace_id"])
+    except sqlite3.Error:
+        _LOG.exception("Could not read trace %s", report["trace_id"])
+        trace = None
+    return _html(render_report_page(report, selection, trace,
+                                    {claim.id: claim.text for claim in claims}))
+
+
+@app.post("/demo/run", response_class=HTMLResponse)
+async def demo_run(request: Request):
+    async def prepare():
+        return Selection(inject="none"), BASE_ALERT, {}
+    return await _run_page(request, prepare)
+
+
+@app.post("/demo/inject", response_class=HTMLResponse)
+async def demo_inject(request: Request):
+    async def prepare():
+        return Selection(inject="preset"), BASE_ALERT, {"extra_claims": FALSE_CLAIMS}
+    return await _run_page(request, prepare)
+
+
+@app.post("/workspace/run", response_class=HTMLResponse)
+async def workspace_run(request: Request):
+    async def prepare():
+        media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        if media_type != "application/x-www-form-urlencoded":
+            raise HTTPException(415, "Send the workspace form as application/x-www-form-urlencoded.")
+        selection, claims = _parse_form(await _read_body(request, _MAX_FORM))
+        alert, inject, failure_point = alert_for(SCENARIOS[selection.scenario])
+        alert["diagnostic_scope"] = selection.scope
+        return selection, alert, {"extra_claims": claims, "inject": inject,
+                                  "failure_point": failure_point}
+    return await _run_page(request, prepare)
+
+
+@app.get("/workspace/run")
+def workspace_run_link():
+    return RedirectResponse("/", status_code=303)
 
 
 @app.post("/run")
@@ -132,6 +239,13 @@ async def run(request: Request):
         raise HTTPException(401, "Valid run token required", headers={"WWW-Authenticate": "Bearer"})
     alert = await _read_alert(request)
     return await run_in_threadpool(_run_guarded, alert, provider)
+
+
+@app.exception_handler(sqlite3.Error)
+def storage_unavailable(_, error: sqlite3.Error):
+    _LOG.error("Trace storage could not be read", exc_info=error)
+    return JSONResponse({"error": "trace storage unavailable"}, status_code=503,
+                        headers={"Retry-After": "5"})
 
 
 @app.get("/traces")
