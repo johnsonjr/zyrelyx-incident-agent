@@ -28,6 +28,7 @@ from .guard import (API_DOCS_CSP, RUNS_PER_VISITOR, BodyLimit, RateLimit, Reques
 from .incidents import DEFAULT_INCIDENT, INCIDENTS
 from .limits import LimitReached, database_path, run_limiters
 from .llm import LLMError, get_client
+from .integrations.holmes.page import router as holmes_page
 from .pipeline import BASE_ALERT, run_incident
 from .routing import SCOPES
 from .scenarios import alert_for, incident_for
@@ -56,6 +57,7 @@ app.add_middleware(RateLimit, limiter=REQUESTS, exempt=frozenset({"/health"}))
 app.add_middleware(SecurityHeaders,
                    csp_by_path=dict.fromkeys(("/docs", "/redoc"), API_DOCS_CSP) if _API_DOCS else {})
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
+app.include_router(holmes_page)
 
 _MAX_BODY = 8192
 _MAX_FORM = 16384

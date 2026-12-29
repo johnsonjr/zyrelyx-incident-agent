@@ -55,6 +55,24 @@ Versions are pinned in `requirements-dev.txt`. The image does not contain them.
 | pluggy | MIT | Installed with the packages above |
 | Pygments | BSD-2-Clause | Installed with the packages above |
 
+## Optional: HolmesGPT
+
+Pinned in `requirements-holmes.txt`. The application, its image, its tests and CI run
+without it, and none of its code is copied here. It is installed separately, only to
+run Holmes live. See [Verified Holmes](docs/HOLMES.md).
+
+| Package | License | Used for |
+|---|---|---|
+| holmesgpt | Apache-2.0 | A third-party SRE agent whose findings this app's verifier checks |
+| litellm | MIT | Installed with holmesgpt; its model client |
+
+holmesgpt installs about 180 more packages, each under its own license. A live run
+calls OpenRouter with the model that the person running it chooses.
+
+It ran live once, on Dec 29, 2026, with Claude Sonnet 5.6. The saved answer is the
+work of HolmesGPT and that model, not of this project. It is in `evidence/holmes/`,
+with a copy in `app/integrations/holmes/recordings/` for the workspace.
+
 ## Hosting, CI and media tools
 
 None of these are in the application or its image.

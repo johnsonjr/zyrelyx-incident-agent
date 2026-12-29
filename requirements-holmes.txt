@@ -1,0 +1,3 @@
+# Optional, and only for scripts/run_holmes_verified.py --live. Install it in its own
+# virtualenv: it conflicts with requirements.txt. See docs/HOLMES.md.
+holmesgpt==0.50.0

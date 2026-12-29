@@ -189,6 +189,8 @@ def render_home() -> str:
               el("a", "Same claim, different evidence", href="/contrast", class_="button secondary"),
               class_="actions"),
            class_="hero"),
+        el("p", "Another agent, same verifier: ", el("a", "Holmes (recorded)", href="/holmes"),
+           ". A live HolmesGPT run, checked claim by claim."),
         el("h2", "Set up your own run"),
         _form(Selection()))
 
