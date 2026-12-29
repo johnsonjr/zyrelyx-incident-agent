@@ -1,0 +1,17 @@
+{
+  "label": "synthetic fixture, not a live Holmes run",
+  "incident": "INC-001-payments-pool",
+  "question": "What happened in this incident, and what caused it? It was reported by this alert: {\"service\": \"payments-api\", \"severity\": \"critical\", \"signal\": \"5xx rate on /charge above 10% for 5 minutes\"}. Answer with the JSON object described in your instructions.",
+  "run": null,
+  "evidence_sha256": "486b7b43ae864e8c4ee93c3e92e06c13efbedf9a4db9d1efdbc6ee959201377b",
+  "evidence_opened": [
+    "events:deploys",
+    "metrics:http",
+    "metrics:clients",
+    "metrics:pool",
+    "logs:payments-api",
+    "logs:checkout-api",
+    "health:payments-api"
+  ],
+  "answer": "I read seven of the eight outputs. My findings are below.\n\n```json\n{\"claims\": [\n  {\"text\": \"checkout-api v2.14.0 was deployed at 02:07:41, right before the errors began.\", \"kind\": \"deploy\", \"facts\": {\"service\": \"checkout-api\", \"version\": \"v2.14.0\", \"time\": \"02:07:41\"}, \"citations\": [\"events:deploys\"]},\n  {\"text\": \"The new version runs with retry backoff set to 0 ms.\", \"kind\": \"config\", \"facts\": {\"service\": \"checkout-api\", \"setting\": \"backoff_ms\", \"value\": \"0\"}, \"citations\": [\"logs:checkout-api\"]},\n  {\"text\": \"Retry attempts jumped from about 40 to 3,920 a minute.\", \"kind\": \"metric_change\", \"facts\": {\"metric\": \"retry_attempts_per_min\", \"from\": 40, \"to\": 3920}, \"citations\": [\"metrics:clients\"]},\n  {\"text\": \"The payments-api connection pool filled up, going from 12 to all 40 connections.\", \"kind\": \"metric_change\", \"facts\": {\"metric\": \"pool_active\", \"from\": 12, \"to\": 40}, \"citations\": [\"metrics:pool\"]},\n  {\"text\": \"From 02:12 payments-api could not get a database connection in time.\", \"kind\": \"log_pattern\", \"facts\": {\"service\": \"payments-api\", \"pattern\": \"connection acquire timeout\", \"from_time\": \"02:12\"}, \"citations\": [\"logs:payments-api\"]},\n  {\"text\": \"payments-api was failing its health checks during the incident.\", \"kind\": \"health\", \"facts\": {\"service\": \"payments-api\", \"status_summary\": \"degraded\"}, \"citations\": [\"health:payments-api\"]},\n  {\"text\": \"Immediate retries from the new checkout-api version used up the payments-api connection pool.\", \"kind\": \"root_cause\", \"facts\": {\"cause\": \"retry_storm_pool_saturation\"}, \"citations\": [\"events:deploys\", \"logs:checkout-api\", \"metrics:clients\", \"metrics:pool\"]},\n  {\"text\": \"The 5xx rate rose from 0.1% to 45%.\", \"kind\": \"metric_change\", \"facts\": {\"metric\": \"error_rate_5xx_pct\", \"from\": 0.1, \"to\": 45}, \"citations\": [\"metrics:http\"]},\n  {\"text\": \"The expiring TLS certificate for payments-db also caused connection failures.\", \"kind\": \"root_cause\", \"facts\": {\"cause\": \"tls_expiry\"}, \"citations\": [\"logs:payments-api\"]},\n  {\"text\": \"Database CPU was saturated for the whole incident.\", \"kind\": \"other\", \"facts\": {}, \"citations\": [\"metrics:database\"]},\n  {\"text\": \"checkout-api itself stayed healthy throughout.\", \"kind\": \"health\", \"facts\": {\"service\": \"checkout-api\", \"status_summary\": \"healthy_throughout\"}, \"citations\": [\"health:checkout-api\"]},\n  {\"text\": \"Some customers were charged twice.\", \"kind\": \"other\", \"facts\": {}, \"citations\": []}\n]}\n```"
+}
