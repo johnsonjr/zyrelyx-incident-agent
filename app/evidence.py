@@ -19,7 +19,7 @@ PLAIN_ENGLISH = {
     "missing_citations": "The claim points to no evidence. Without a citation it cannot ship.",
     "malformed_citations": "The citations are not a readable list of tool-output ids.",
     "duplicate_citation": "The same output is cited twice, which would make the support look stronger than it is.",
-    "unknown_evidence": "The claim cites a tool output that does not exist in this run. Nothing backs it.",
+    "unknown_evidence": "The claim cites a tool output this run never captured, so nothing backs it.",
     "invalid_facts": "The claim's facts are incomplete or not in a form that can be checked against telemetry.",
     "citation_mismatch": "The cited outputs are real, but they are not the ones that could prove this claim.",
     "unusable_evidence": "The cited output came back malformed, so it cannot support anything.",
@@ -98,7 +98,7 @@ def _uncompared(claim: dict, outputs: dict) -> Finding:
                     else "no output can establish this cause", False)]
     elif code == "unknown_evidence":
         rows = [Row("Citation", cid, "captured in this run" if cid in outputs
-                    else "no such tool output exists in this run", cid in outputs)
+                    else "not captured in this run", cid in outputs)
                 for cid in citations]
     else:
         rows = [Row("Claim", claim["kind"] or "unreadable", claim["reason"], False)]

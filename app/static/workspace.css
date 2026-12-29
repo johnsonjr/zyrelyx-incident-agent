@@ -87,6 +87,12 @@ h1.warn { color: var(--warn); }
 .stage span { font-size: .9rem; flex: 1; }
 .stage small { font-variant-numeric: tabular-nums; margin-top: .3rem; }
 .stage.skipped { border-top-color: #aab3c0; background: transparent; color: var(--soft); }
+.pipeline h3 { margin-top: 1.2rem; }
+.routing { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: .9rem; margin-top: .6rem; align-items: start; }
+.routing section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .8rem .9rem; min-width: 0; }
+.routing ul { list-style: none; padding: 0; margin: .5rem 0 0; }
+.routing li { border-top: 1px solid var(--line); padding: .5rem 0; font-size: .9rem; overflow-wrap: anywhere; }
+.routing li code { font-weight: 600; }
 .pipeline details { margin-top: .8rem; }
 .trace svg { width: 100%; height: 12px; display: block; }
 .trace rect { fill: var(--action); }

@@ -56,4 +56,6 @@ def alert_for(scn: dict) -> tuple[dict, bool, str | None]:
                  "signal": inp.get("summary", "")}
     if inp.get("window") == "first_10_minutes":
         alert["window"] = ["02:00", "02:10"]
+    elif isinstance(inp.get("window"), list):
+        alert["window"] = inp["window"]
     return alert, bool(scn.get("inject_failures")), inp.get("failure_point")

@@ -40,7 +40,7 @@ def test_demo_inject_rejects_every_false_claim_with_reasons():
     assert "fabricated citation" in page
     assert "does not support the stated facts" in page
     # the fabricated citation is called out as having no evidence behind it
-    assert "no such tool output exists" in page
+    assert "not captured in this run" in page
 
 
 def test_injected_claims_never_ship_at_pipeline_level():

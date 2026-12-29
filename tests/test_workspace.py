@@ -75,7 +75,7 @@ def test_home_offers_every_scenario_and_labels_stub_mode():
     assert "$0 API spend, no paid model calls" in response.text
     for sid in SCENARIOS:
         assert response.text.count(f'value="{sid}"') == 1
-    assert len(SCENARIOS) == 10
+    assert {entry["scenario"]["id"] for entry in load_suite("v2")} | {"false-alarm"} == set(SCENARIOS)
 
 
 @pytest.mark.parametrize("sid", sorted(SCENARIOS))
@@ -96,7 +96,7 @@ def test_unknown_service_ships_nothing_and_says_why():
 
 def test_unknown_service_still_rejects_injected_claims():
     card = _Page(_run({"scenario": "s05", "inject": "preset"})).card("demo-tls")
-    assert "unknown_evidence" in card and "no such tool output exists in this run" in card
+    assert "unknown_evidence" in card and "not captured in this run" in card
 
 
 def test_scenario_failure_injection_and_window_reach_the_run():

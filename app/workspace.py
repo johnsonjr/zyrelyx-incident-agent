@@ -11,16 +11,26 @@ from dataclasses import dataclass, field
 from .demo import CUSTOM_ID, INJECTED_PREFIX, TEMPLATES, field_name
 from .evidence import PLAIN_ENGLISH, Finding, Record, explain, number
 from .markup import Safe, el, join
+from .routing import AREAS
 from .scenarios import load_suite
 from .telemetry import TelemetryService
 
 REPO = "https://github.com/johnsonjr/zyrelyx-incident-agent"
-SCENARIOS = {entry["scenario"]["id"]: entry["scenario"] for entry in load_suite("v2")}
+# Not part of any eval suite: an alert that turns out to be nothing.
+FALSE_ALARM = {
+    "id": "false-alarm", "name": "False alarm",
+    "input": {"service": "checkout-api", "severity": "warning", "window": ["02:00", "02:05"],
+              "summary": "checkout-api health check briefly reported unhealthy"},
+}
+SCENARIOS = {**{entry["scenario"]["id"]: entry["scenario"] for entry in load_suite("v2")},
+             FALSE_ALARM["id"]: FALSE_ALARM}
 FEATURED = {
     "s01": ("Core outage", "A bad deploy starts a retry storm that fills the payments database pool."),
-    "s05": ("Unknown service", "The alert names a service with no telemetry. Nothing ships, and the report says why."),
+    "s10": ("Partial evidence", "Only the first ten minutes are visible. The agent skips a source it doesn't need."),
+    "false-alarm": ("False alarm", "One failed health check is reported. The agent checks two sources, finds nothing wrong and stops."),
+    "s07": ("Raw log line", "The alert is one line of log text. The agent works out where to look."),
     "s02": ("Tool failure", "A metrics call returns HTTP 429. The run retries it and leaves a degraded note."),
-    "s10": ("Partial evidence", "Only the first ten minutes are visible, so fewer claims can be proven."),
+    "s05": ("Unknown service", "The alert names a service with no telemetry. Nothing ships, and the report says why."),
 }
 INJECTIONS = {
     "none": ("No false claim", "Check only what the stub drafts. Its draft already contains three mistakes."),
@@ -128,7 +138,7 @@ def _form(selection: Selection) -> Safe:
         "form",
         el("fieldset", el("legend", "1. Choose an incident"),
            el("div", [_choice("scenario", sid, title, note, selection.scenario, f"scenario-{sid}")
-                      for sid, (title, note) in FEATURED.items()], class_="choices four"),
+                      for sid, (title, note) in FEATURED.items()], class_="choices three"),
            el("details", el("summary", f"{len(others)} more scenarios"),
               el("div", [_choice("scenario", sid, SCENARIOS[sid]["name"], sid,
                                  selection.scenario, f"scenario-{sid}") for sid in others],
@@ -234,7 +244,7 @@ def _evidence_links(claim: dict, outputs: dict, finding: Finding) -> Safe:
         if hidden else None,
         el("p", [el("a", f"Open full output: {cid}", href=f"#evidence-{cid}", class_="open")
                  if cid in outputs else
-                 el("span", el("code", cid), ": no such tool output exists in this run", class_="bad")
+                 el("span", el("code", cid), ": not captured in this run", class_="bad")
                  for cid in claim["citations"]] or "It has no usable citation.", class_="outputs"))
 
 
@@ -306,7 +316,8 @@ def _stage(stage: dict, report: dict) -> Safe:
     if done:
         detail = {
             "triage": lambda: f"{report['triage']['severity']}, a preliminary guess",
-            "collect": lambda: f"{_plural(stage['outputs'], 'output')} from {_plural(stage['tool_calls'], 'tool call')}",
+            "collect": lambda: f"{_plural(stage['outputs'], 'output')} from {_plural(stage['tool_calls'], 'tool call')}"
+                               + (f", {stage['skipped']} skipped" if stage["skipped"] else ""),
             "draft": lambda: f"{stage['drafted']} by the stub, {stage['injected']} injected",
             "verify": lambda: f"{stage['accepted']} accepted, {stage['rejected']} rejected",
             "report": lambda: f"{_plural(stage['shipped'], 'claim')} in the report",
@@ -314,6 +325,34 @@ def _stage(stage: dict, report: dict) -> Safe:
     return el("li", el("strong", STAGES[name]), el("span", detail),
               el("small", f"{stage['duration_ms']:.2f} ms" if done else "not run"),
               class_="stage" if done else "stage skipped")
+
+
+def _routing(routing: dict, outputs: dict) -> Safe:
+    """Which tools the agent chose, what made it widen, and what it left out."""
+    def source(cid: str) -> Safe:
+        return el("a", cid, href=f"#evidence-{cid}", class_="open") if cid in outputs else el("code", cid)
+
+    def column(title: str, note: str, items: list[Safe]) -> Safe:
+        return el("section", el("h4", title), el("p", note, class_="muted"), items and el("ul", items))
+
+    adaptive = routing["mode"] == "adaptive"
+    return el(
+        "section", el("h3", "How the agent chose its tools"), el("p", routing["outcome"]),
+        el("div",
+           column("Started with",
+                  f"Suspected {AREAS[routing['suspected_area']]}: {routing['basis']}." if adaptive
+                  else f"diagnostic_scope={routing['mode']} was requested.",
+                  [el("li", el("code", tool)) for tool in routing["initial_tools"]]),
+           column("Widened to", "The evidence pointed to these."
+                  if routing["follow_up_tools"] else "No other tools.",
+                  [el("li", el("code", step["tool"]), el("p", step["evidence"]),
+                      el("small", "Seen in ", source(step["source"])))
+                   for step in routing["follow_up_tools"]]),
+           column("Skipped", "Not called, for the reason given."
+                  if routing["skipped_tools"] else "No tools.",
+                  [el("li", el("code", skip["tool"]), el("p", skip["reason"]))
+                   for skip in routing["skipped_tools"]]),
+           class_="routing"))
 
 
 def _trace(trace: dict | None, trace_id: str) -> Safe:
@@ -394,6 +433,7 @@ def render_report_page(report: dict, selection: Selection, trace: dict | None,
         if injected_cards else None,
         el("section", el("h2", "What the pipeline did"),
            el("ol", [_stage(stage, report) for stage in report["stages"]], class_="stages"),
+           _routing(report["routing_decisions"], outputs),
            _trace(trace, report["trace_id"]), class_="pipeline"),
         el("div",
            el("section", el("h2", "Rejected from the stub's draft"),
