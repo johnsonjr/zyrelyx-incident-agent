@@ -26,6 +26,9 @@ of them false on purpose, so a rejection is visible in every run.
 - **v1 recording, for history:** `demo/demo-video.mp4` shows the first version on
   a live model. It is not the v2 demo and does not show the workspace described
   here. The v2 video belongs on the Devpost page.
+- **Another agent, same verifier:** [Verified Holmes](docs/HOLMES.md) is an
+  optional mode that checks findings from HolmesGPT, an open-source SRE agent. Its
+  status says what has run live and what is a synthetic sample.
 - **QA status:** see [the QA checkpoint](.qa/CHECKPOINT.md).
 
 ## What v2 adds
