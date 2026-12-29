@@ -22,7 +22,8 @@ from starlette.concurrency import run_in_threadpool
 
 from .agents import Claim
 from .demo import FALSE_CLAIMS, FIELDS, TEMPLATES, custom_claim
-from .guard import API_DOCS_CSP, BodyLimit, RateLimit, RequestLimiter, SecurityHeaders
+from .guard import (API_DOCS_CSP, RUNS_PER_VISITOR, BodyLimit, RateLimit, RequestLimiter,
+                    SecurityHeaders, visitor)
 from .limits import LimitReached, database_path, run_limiters
 from .llm import LLMError, get_client
 from .pipeline import BASE_ALERT, run_incident
@@ -46,6 +47,7 @@ app = FastAPI(title="Verified Incident Response", lifespan=_lifespan,
               docs_url="/docs" if _API_DOCS else None, redoc_url="/redoc" if _API_DOCS else None,
               openapi_url="/openapi.json" if _API_DOCS else None)
 REQUESTS = RequestLimiter()
+VISITOR_RUNS = RequestLimiter(per_visitor=RUNS_PER_VISITOR)
 # The last one added runs first. Docker's health check must never be refused.
 app.add_middleware(BodyLimit)
 app.add_middleware(RateLimit, limiter=REQUESTS, exempt=frozenset({"/health"}))
@@ -128,6 +130,15 @@ async def _read_alert(request: Request) -> dict:
     return alert
 
 
+def _check_visitor_runs(request: Request):
+    """Stops one visitor from using up the runs everyone shares. Call it from the
+    event loop, once the request is known to be valid."""
+    wait = VISITOR_RUNS.wait(visitor(request.scope))
+    if wait:
+        raise HTTPException(429, f"Too many runs from your address in the last minute. Try again in {wait} seconds.",
+                            headers={"Retry-After": str(wait)})
+
+
 def _run_guarded(alert: dict, provider: str, **options) -> dict:
     limiter = LIMITERS["stub" if provider == "stub" else "live"]
     try:
@@ -190,6 +201,7 @@ async def _run_page(request: Request, prepare) -> HTMLResponse:
         _check_demo_token(request)
         selection, alert, options = await prepare()
         claims = options.get("extra_claims") or []
+        _check_visitor_runs(request)
         report = await run_in_threadpool(_run_guarded, alert, "stub", **options)
     except HTTPException as e:
         return _html(render_error(e.status_code, e.detail), e.status_code, e.headers)
@@ -245,6 +257,7 @@ async def run(request: Request):
             request.headers.get("authorization", "").encode(), f"Bearer {token}".encode()):
         raise HTTPException(401, "Valid run token required", headers={"WWW-Authenticate": "Bearer"})
     alert = await _read_alert(request)
+    _check_visitor_runs(request)
     return await run_in_threadpool(_run_guarded, alert, provider)
 
 

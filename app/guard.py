@@ -20,6 +20,8 @@ WINDOW_S = 60
 # share, so a single bot is refused long before it can use up everyone's.
 PER_VISITOR = 300
 TOTAL = 1200
+# All visitors share 120 stub runs a minute (see limits.py), so one gets a quarter.
+RUNS_PER_VISITOR = 30
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",

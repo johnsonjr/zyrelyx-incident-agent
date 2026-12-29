@@ -41,9 +41,11 @@ def clock(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(guard.time, "monotonic", lambda: now[0])
     server.REQUESTS.reset()
+    server.VISITOR_RUNS.reset()
     yield now
     monkeypatch.undo()
     server.REQUESTS.reset()
+    server.VISITOR_RUNS.reset()
 
 
 # ---------------------------------------------------------------- headers
@@ -175,6 +177,7 @@ def test_an_unreadable_content_length_is_refused():
 
 def test_limits_leave_room_for_judges():
     assert (server.REQUESTS.per_visitor, server.REQUESTS.total) == (300, 1200)
+    assert server.VISITOR_RUNS.per_visitor == 30
 
 
 def test_a_scraper_is_refused_while_a_judge_and_the_health_check_carry_on(clock):
@@ -194,6 +197,33 @@ def test_a_scraper_is_refused_while_a_judge_and_the_health_check_carry_on(clock)
     assert client.post("/workspace/run", data=FORM, headers=judge).status_code == 200
     clock[0] += 43
     assert client.get("/", headers=bot).status_code == 200
+
+
+def test_one_visitor_cannot_use_up_the_runs_everyone_shares(clock):
+    bot, judge = _from("203.0.113.9"), _from("198.51.100.4")
+    routes = [("/run", None), ("/demo/run", None), ("/demo/inject", None), ("/workspace/run", FORM)]
+    for i in range(120):
+        path, data = routes[i % 4]
+        assert client.post(path, data=data, headers=bot).status_code == (200 if i < 30 else 429)
+    clock[0] += 20
+    for path, data in routes:
+        refused = client.post(path, data=data, headers=bot)
+        assert refused.status_code == 429 and refused.headers["retry-after"] == "40"
+        assert "Too many runs from your address in the last minute. Try again in 40 seconds." in refused.text
+        assert ("That run did not start" in refused.text) == (path != "/run")
+        assert client.post(path, data=data, headers=judge).status_code == 200
+    assert client.get("/traces", headers=bot).status_code == 200
+    clock[0] += 40
+    assert client.post("/run", headers=bot).status_code == 200
+
+
+def test_refused_forms_do_not_use_up_a_visitors_runs(monkeypatch):
+    monkeypatch.setattr(server.VISITOR_RUNS, "per_visitor", 1)
+    for _ in range(3):
+        assert client.post("/workspace/run", data={"scenario": "x"}).status_code == 422
+        assert client.post("/run", content=b"[]").status_code == 422
+    assert client.post("/run").status_code == 200
+    assert client.post("/run").status_code == 429
 
 
 def test_health_checks_are_never_limited_or_counted(monkeypatch):

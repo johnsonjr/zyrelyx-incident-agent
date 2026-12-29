@@ -167,10 +167,12 @@ def test_limits_are_generous_for_the_stub_and_tight_for_live_runs():
                              "live": {"per_minute": 15, "active": 2}}
 
 
-def test_judge_clicking_through_every_scenario_is_not_limited(limits_db):
-    for _ in range(4):
+def test_judges_clicking_through_every_scenario_are_not_limited(limits_db):
+    for judge in range(4):
         for sid in server.SCENARIOS:
-            assert client.post("/workspace/run", data={**FORM, "scenario": sid}).status_code == 200
+            response = client.post("/workspace/run", data={**FORM, "scenario": sid},
+                                   headers={"x-forwarded-for": f"198.51.100.{judge}"})
+            assert response.status_code == 200
 
 
 @pytest.mark.parametrize("path, data", [
