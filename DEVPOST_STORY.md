@@ -121,7 +121,7 @@ Before remediation, the same suite gave the same rates and a p95 of 9.97 s. Full
 
 **AI coding tools were used throughout.** Coding agents wrote much of the code and docs under JJ's direction, and Codex audited v1 and reviewed v2. `THIRD_PARTY.md` lists them.
 
-Total model spend for both versions: **$0.85 of the pre-registered $25 cap**. v1 took $0.40 and v2's live evaluation $0.45, which includes one failed call counted at the most it could have cost. Everything else in v2 used the free stub. The sums are in `evidence/COST_LEDGER.md`.
+Total model spend: **$0.90 of the pre-registered $25 cap**. v1 took $0.40. v2's live evaluation took $0.45, which includes one failed call counted at the most it could have cost. A trial run of HolmesGPT, an open-source SRE agent, took $0.05. Everything else in v2 used the free stub. The sums are in `evidence/COST_LEDGER.md`.
 
 ## Built with
 

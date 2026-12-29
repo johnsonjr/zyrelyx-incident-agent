@@ -144,14 +144,15 @@ def test_quoted_live_results_are_the_recorded_ones():
     assert f"| {drafted - rejected} of {drafted} |" in script and f"rejected {rejected} of {drafted} claims" in script
 
 
-def test_the_spending_total_is_both_versions_added_up():
+def test_the_spending_total_is_every_live_run_added_up():
     ledger, story = _text("evidence/COST_LEDGER.md"), _text("DEVPOST_STORY.md")
-    v1 = float(re.search(r"\| v1, all live runs \| \$([\d.]+) \|", ledger)[1])
-    v2 = _live()["counted_usd"]
-    assert f"| v2, live evaluation of three models | ${v2:.4f} |" in ledger
-    assert f"| **Total** | **${v1 + v2:.4f}** |" in ledger
-    assert f"**${v1 + v2:.2f} of the pre-registered $25 cap**" in story
-    assert f"v1 took ${v1:.2f} and v2's live evaluation ${v2:.2f}" in story
+    spent = {what: float(usd) for what, usd in re.findall(r"^\| Dec \d+, 2026 \| (.+) \| \$([\d.]+) \|$", ledger, re.M)}
+    v1, live, holmes = spent.values()
+    assert spent["v2, live evaluation of three models"] == live == round(_live()["counted_usd"], 4)
+    assert f"| **Total** | **${sum(spent.values()):.4f}** |" in ledger
+    assert f"**${sum(spent.values()):.2f} of the pre-registered $25 cap**" in story
+    assert f"v1 took ${v1:.2f}. v2's live evaluation took ${live:.2f}," in story
+    assert f"HolmesGPT, an open-source SRE agent, took ${holmes:.2f}." in story
 
 
 def test_the_docs_say_whether_v2_has_run_on_a_live_model():

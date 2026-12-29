@@ -1,15 +1,21 @@
-# Cost ledger: what the "$0.85 of $25" line in the story is based on
+# Cost ledger: what the "$0.90 of $25" line in the story is based on
 
 The money cap for model calls is **US$25**. It was set in the project plan before
-the build and covers both versions.
+the build and covers every row below.
 
 | Date | What | Counted |
 |---|---|---|
 | Dec 5, 2026 | v1, all live runs | $0.3955 |
 | Dec 29, 2026 | v2, live evaluation of three models | $0.4543 |
-| | **Total** | **$0.8498** |
+| Dec 29, 2026 | v2, one live run of HolmesGPT | $0.0465 |
+| | **Total** | **$0.8963** |
 
 Everything else in v2 ran on the free stub.
+
+The HolmesGPT run belongs to an optional mode in
+[PR #6](https://github.com/johnsonjr/zyrelyx-incident-agent/pull/6), which has its
+files. It made 2 model calls. The money is spent whether or not that mode is merged, so
+it counts here.
 
 ## v2, Dec 29, 2026
 
@@ -47,5 +53,5 @@ The authoritative figures are the ones above: the harness metric log
 (recorded at the time of each run) and, for the re-measurement, the
 provider-side key-usage delta, which is measured by OpenRouter, not by us.
 
-The story rounds $0.3955 to $0.40, $0.4543 to $0.45 and the total to $0.85. The
-cap, the logs and this note are the audit trail for that line.
+The story rounds $0.3955 to $0.40, $0.4543 to $0.45, $0.0465 to $0.05 and the total to
+$0.90. The cap, the logs and this note are the audit trail for that line.
