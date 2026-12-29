@@ -11,7 +11,9 @@ rest are rejected, with the reason and what would have to be true for them to sh
 
 The demo runs a deterministic stub, not a model, over made-up telemetry. The stub
 drafts from the evidence it is given. False claims appear only when you add them,
-and they are labeled as injected.
+and they are labeled as injected. [Three live models](#on-live-models) have been
+through the same verifier too: 210 of their 212 claims shipped, and it held back a
+cause that two of them named too early.
 
 ## Same claim, different evidence
 
@@ -46,7 +48,8 @@ cause, the one its evidence supports.
   through Jan 8, 2027. If it doesn't answer, one command below starts the same
   thing locally. See [Local hosting](docs/LOCAL_HOSTING.md).
 - **Repo:** https://github.com/johnsonjr/zyrelyx-incident-agent
-- **Measurements:** [v2 on the free stub](evidence/v2/), and
+- **Measurements:** [v2 on the free stub](evidence/v2/),
+  [v2 on three live models](evidence/v2/live/comparison.md), and
   [v1 on a live model](evidence/eval_results_live_remediated.md).
 - **v1 recording, for history:** `demo/demo-video.mp4` shows the first version on
   a live model. It is not the v2 demo and does not show the workspace described
@@ -89,8 +92,8 @@ so they can't disagree. A cause with no rule is rejected.
 - **An independent answer key.** `eval/oracle.py` tests the verifier against
   claims it labels itself, and counts wrong rejections as well as wrong approvals.
 - **A live evaluation with a spending limit.** One command runs several models on
-  the same scenarios under one budget. See
-  [Evaluate live models](#evaluate-live-models).
+  the same scenarios under one budget. See [the results](#on-live-models) and
+  [how to run it](#evaluate-live-models).
 - **Versioned expectations.** Scenario files are never edited after the fact. A
   correction or a new scenario goes in its own folder and suite.
 - **Durable state.** Traces and run limits are kept in SQLite (WAL mode) and
@@ -132,6 +135,35 @@ treated like any other: if the evidence supports its values, it ships, in wordin
 taken from the evidence. The verifier compares values and never reads the
 sentence, so your own wording is not checked and never reaches the report.
 
+## On live models
+
+The demo needs no model. To see how the verifier handles drafts from real ones, three
+models each drafted a report for seven of the made-up scenarios on Dec 29, 2026:
+
+| | Claude Sonnet 5.6 | Gemini Helium | GPT-6.2 Sol |
+|---|---|---|---|
+| Scenarios that met their registered expectations | 7 of 7 | 7 of 7 | 7 of 7 |
+| Claims shipped | 69 | 71 | 70 |
+| Claims rejected | 1 | 1 | 0 |
+| Model time per run, median | 10.9 s | 18.9 s | 11.9 s |
+| Cost | $0.15 | $0.14 | $0.16 |
+
+Both rejected claims named a cause too early. Given only the first ten minutes of the
+retry storm, two models already called it the cause, before the pool was full. The full
+window supports that cause. Those ten minutes don't.
+
+What this doesn't show:
+
+- **Which model is best, or how often one is wrong.** There is one run per scenario, so
+  a claim more or less can be chance.
+- **How the verifier copes with bad drafts.** These were good: 210 of 212 claims
+  shipped. The breaker and the answer key, described below, test bad ones.
+- **What the app would do with these models.** It gives a call 8 seconds, and 18 of the
+  42 calls took longer. In 16 of the 21 runs, the stub would have finished the report.
+
+[The comparison](evidence/v2/live/comparison.md) has the reasons and times. Anyone can
+[check the verdicts again](#evaluate-live-models), offline and for free.
+
 ## Limits
 
 - **Everything is synthetic.** There are four made-up incidents and no connector to
@@ -142,8 +174,9 @@ sentence, so your own wording is not checked and never reaches the report.
   hold in this evidence. They don't rule out every other explanation. The JSON
   outcome is called `cause_confirmed`, which promises more than that.
 - **Four causes have a rule.** Any other cause is rejected, even if it is true.
-- **v2 has not been run on a live model.** The live numbers are from v1, on Dec 5,
-  2026.
+- **The live evaluation is small.** It is one run per scenario on the same made-up
+  incidents. The prompt tells the model the citation rule and which four causes it can
+  name. The app's default live model, `anthropic/claude-haiku-4.5`, was not in it.
 - **Strictness costs true claims.** A claim must cite exactly the sources its kind
   needs. A true claim that cites one source too many is rejected.
 - **Numbers have a tolerance.** A peak can be up to 13% low or 15% high, and a start
@@ -305,6 +338,8 @@ The estimate for the defaults is about $0.55, at OpenRouter's prices on Dec 29,
   answers it has and asks only for the missing ones.
 - Stay on one commit until the run is complete. Answers from other code are set
   aside and asked for again, out of the same budget.
+- To repeat the published run, give it a new folder with `--out`. That starts a new
+  budget, which doesn't count what was spent before.
 
 **What this can't rule out:** a provider that raises its cache price after the list
 was read, or that bills more than it lists. The harness stops that model after the
@@ -323,8 +358,10 @@ results again, offline and without a key:
 .venv/bin/python -m eval.live_run --check
 ```
 
-So far the harness has been tested only against a fake OpenRouter, and v2 has not
-been run on a live model.
+The published run was made at commit `ef39b59`. Two things changed after it. Causes now
+need readings in consecutive minutes: `--check` judges the saved claims by the current
+rules, and every one still gets the same verdict. And requests now name the providers
+that may answer, which has been tested only against a fake OpenRouter.
 
 Measure stub latency (no API calls):
 

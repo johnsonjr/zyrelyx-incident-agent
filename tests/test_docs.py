@@ -8,6 +8,7 @@ import pytest
 from app.causes import RULES
 from app.contrast import verdicts
 from app.demo import false_claims
+from app.llm import LLMClient
 from app.pipeline import run_incident
 from app.scenarios import alert_for
 
@@ -83,7 +84,6 @@ def test_quoted_latency_is_the_recorded_run():
         assert f"| {group['runs']} | {total[0]} ms | {total[1]} ms | {total[2]} ms |" in _text("README.md")
         assert all(value in _text("DEVPOST_STORY.md") for value in total)
         assert f"p95 {total[1]} ms" in _text(".qa/CHECKPOINT.md")
-    assert f"{data['groups']['normal']['latency_ms']['total']['p95']:.2f} ms" in _text("DEMO_SCRIPT.md")
     assert f"{data['groups']['normal']['latency_ms']['verify']['p50']:.2f} ms" in _text("README.md")
 
 
@@ -107,6 +107,51 @@ def test_the_demo_script_quotes_the_runs_it_shows():
     called = len(routing["initial_tools"] + routing["follow_up_tools"])
     assert quiet["outcome"] == "no_incident"
     assert f"| {called} tool calls, {len(routing['skipped_tools'])} skipped | False alarm |" in script
+
+
+def _live():
+    return json.loads(_text("evidence/v2/live/comparison.json"))
+
+
+def test_quoted_live_results_are_the_recorded_ones():
+    models = _live()["models"]
+    table = {
+        "Scenarios that met their registered expectations": [f"{m['passed']} of {m['scenarios']}" for m in models],
+        "Claims shipped": [str(m["claims_shipped"]) for m in models],
+        "Claims rejected": [str(m["claims_rejected"]) for m in models],
+        "Model time per run, median": [f"{m['median_seconds']} s" for m in models],
+        "Cost": [f"${m['cost_usd']:.2f}" for m in models],
+    }
+    for name in ("README.md", "DEVPOST_STORY.md"):
+        for label, cells in table.items():
+            assert f"| {label} | {' | '.join(cells)} |" in _text(name), (name, label)
+
+    runs = [run for m in models for run in
+            json.loads(_text(f"evidence/v2/live/{m['model'].replace('/', '-')}.json"))["scenarios"]]
+    slow = [sum(call["seconds"] > LLMClient.timeout for call in run["calls"]) for run in runs]
+    rejected = sum(m["claims_rejected"] for m in models)
+    drafted = rejected + sum(m["claims_shipped"] for m in models)
+    claims = r"\b(\d+) of (?:their )?(\d+) claims", drafted - rejected, drafted
+    slow_calls = r"\b(\d+) of the (\d+) calls", sum(slow), sum(m["calls"] for m in models)
+    slow_runs = r"\b(\d+) of the (\d+) runs", sum(map(bool, slow)), len(runs)
+    quotes = {"README.md": (claims, slow_calls, slow_runs), "DEVPOST_STORY.md": (claims, slow_calls, slow_runs),
+              ".qa/CHECKPOINT.md": (claims, slow_calls)}
+    for name, expected in quotes.items():
+        text = " ".join(_text(name).split())
+        for pattern, *numbers in expected:
+            assert set(re.findall(pattern, text)) == {tuple(map(str, numbers))}, (name, pattern)
+    script = _text("DEMO_SCRIPT.md")
+    assert f"| {drafted - rejected} of {drafted} |" in script and f"rejected {rejected} of {drafted} claims" in script
+
+
+def test_the_spending_total_is_both_versions_added_up():
+    ledger, story = _text("evidence/COST_LEDGER.md"), _text("DEVPOST_STORY.md")
+    v1 = float(re.search(r"\| v1, all live runs \| \$([\d.]+) \|", ledger)[1])
+    v2 = _live()["counted_usd"]
+    assert f"| v2, live evaluation of three models | ${v2:.4f} |" in ledger
+    assert f"| **Total** | **${v1 + v2:.4f}** |" in ledger
+    assert f"**${v1 + v2:.2f} of the pre-registered $25 cap**" in story
+    assert f"v1 took ${v1:.2f} and v2's live evaluation ${v2:.2f}" in story
 
 
 def test_the_docs_say_whether_v2_has_run_on_a_live_model():

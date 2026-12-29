@@ -23,7 +23,7 @@ See the [QA checkpoint](.qa/CHECKPOINT.md) for test evidence.
    A model drafts the incident report. Deterministic code ships only what the
    evidence supports."
 5. **Built-with tags:** python, fastapi, opentelemetry, sqlite, docker,
-   anthropic-claude, openrouter. The last two were used for v1's live runs.
+   anthropic-claude, openrouter. The last two were used for the live runs, not by the demo.
 6. **Remaining form steps:** complete whatever the manage page still lists
    (media, additional info, team).
 

@@ -48,7 +48,7 @@ Every step is an OpenTelemetry span, so a whole run can be inspected as one trac
 
 ## Measured results
 
-There are two sets of measurements, and they are kept apart. **v2**, the current build, was measured only on the deterministic stub, at $0. **v1**, the first build, was also measured on a live model. v2 has not been run on a live model.
+There are three sets of measurements, and they are kept apart. **v2**, the current build, was measured on the deterministic stub that the demo runs, at $0, and then on three live models. **v1**, the first build, was measured on one live model.
 
 ### v2, on the deterministic stub (Dec 29, 2026)
 
@@ -62,9 +62,29 @@ There are two sets of measurements, and they are kept apart. **v2**, the current
 
 These times contain no model calls, so they measure the pipeline and verifier, not a live agent. Reports: `evidence/v2/`.
 
+### v2, on three live models (Dec 29, 2026)
+
+Each model drafted a report for seven of the same scenarios, once, through OpenRouter. The verifier is the one the demo runs.
+
+| | Claude Sonnet 5.6 | Gemini Helium | GPT-6.2 Sol |
+|---|---|---|---|
+| Scenarios that met their registered expectations | 7 of 7 | 7 of 7 | 7 of 7 |
+| Claims shipped | 69 | 71 | 70 |
+| Claims rejected | 1 | 1 | 0 |
+| Model time per run, median | 10.9 s | 18.9 s | 11.9 s |
+| Cost | $0.15 | $0.14 | $0.16 |
+
+- **Both rejected claims named a cause too early.** Given only the first ten minutes of the retry storm, two models already called it the cause. The pool wasn't full yet, so those ten minutes don't show it. The full window does.
+- **No claim was rejected for its citations.** The prompt spells out the exact-citation rule, and all three models followed it.
+- **A misleading alert didn't fool them.** In one scenario the alert blames the certificate. All three named the retry storm, which the evidence supports. The stub believes the alert, and its claim is rejected.
+- **Added false claims were caught.** The harness put the scenarios' 20 registered false claims into each model's drafts. All 60 were rejected.
+- **They are too slow for the app as it is.** It gives a call 8 seconds, and 18 of the 42 calls took longer. In 16 of the 21 runs, the stub would have finished the report.
+
+Reports, with every rejected claim and its reason: `evidence/v2/live/`. `python -m eval.live_run --check` judges the saved claims again, offline and for free.
+
 ### What we have not shown
 
-- **v2 on a live model.** The repo has a command that runs three models on the same scenarios under one $1 budget, but there are no results yet. We don't know how often the exact-citation rule would reject a real model's true claims.
+- **How often a live model gets it wrong.** Each model ran each scenario once, and 210 of 212 claims shipped. That shows good drafts getting through. It is too little to give an error rate or to rank the models. The app's default live model, Claude Haiku 4.5, has only been run with v1.
 - **Real telemetry.** There are four made-up incidents and their variants, and no connector to a real monitoring system. The same author wrote the incidents, the rules and the answer key.
 - **Any other cause.** Four causes have a rule. A fifth would be rejected even if it were true.
 - **Proof.** A supported cause means that its checks hold in this evidence. It does not rule out every other explanation.
@@ -97,9 +117,11 @@ Before remediation, the same suite gave the same rates and a p95 of 9.97 s. Full
 
 **Then we reviewed v2 as harshly as we could, and it failed its own thesis.** The verifier refused three of the four causes by name, whatever the evidence said. It would have rejected a certificate expiry that really happened. The stub drafted the same twelve claims on every run, even on a false alarm. The rules, the three new incidents, the contrast page and a stub that reads its evidence all came from that review.
 
-**AI coding tools were used throughout.** Coding agents wrote much of the code and docs under JJ's direction, and Codex audited v1. `THIRD_PARTY.md` lists them.
+**Then Codex reviewed that work and found two more holes.** The surge rule took three busy readings for three minutes in a row, even with minutes missing between them. And one kind of charge could have passed the live evaluation's spending limit, though none did. Both are fixed. Two other rules had the same gap as the first, and the answer key now tests all of them on evidence with missing readings.
 
-Total model spend for both versions: **$0.40 of the pre-registered $25 cap**, all of it on v1, logged in the project's harness and reconciled in `evidence/COST_LEDGER.md`. v2 used only the free stub.
+**AI coding tools were used throughout.** Coding agents wrote much of the code and docs under JJ's direction, and Codex audited v1 and reviewed v2. `THIRD_PARTY.md` lists them.
+
+Total model spend for both versions: **$0.85 of the pre-registered $25 cap**. v1 took $0.40 and v2's live evaluation $0.45, which includes one failed call counted at the most it could have cost. Everything else in v2 used the free stub. The sums are in `evidence/COST_LEDGER.md`.
 
 ## Built with
 

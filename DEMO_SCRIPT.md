@@ -12,7 +12,10 @@ the one it was made from; `evidence/RECORDING_NOTES.md` covers that recording.
 > **Honesty rules**
 > - The page header must stay readable at least once in every run: it says
 >   "Deterministic stub mode", "$0 API spend" and "Synthetic telemetry".
-> - Everything on screen is the stub. Never suggest that a live model is running.
+> - Every run on screen is the stub. Never suggest that a live model is running. The
+>   live results in Beat 6 are a saved report.
+> - Don't say that the verifier caught many model mistakes, or that one model is
+>   better. It rejected 2 of 212 claims, and there is one run per scenario.
 > - Say "supported cause", not "proven cause".
 > - Every number spoken must match the report on screen. If a report is
 >   regenerated, change the script to match it. Say failures as measured.
@@ -30,7 +33,7 @@ the one it was made from; `evidence/RECORDING_NOTES.md` covers that recording.
 | 15 of 15 | Scenarios passing the current suite | [Suite v3](evidence/v2/eval_suite_v3.md) |
 | 9 of 10 | Scenarios passing the original suite | [Suite v1](evidence/v2/eval_suite_v1.md) |
 | 0 of 9,480 | False claims that shipped, against an independent answer key | [Answer key report](evidence/v2/oracle.md) |
-| 20.98 ms | p95 run time, in process, over 100 runs | [Latency report](evidence/v2/bench_latency.md) |
+| 210 of 212 | Claims from three live models that shipped, with one run per scenario | [Live comparison](evidence/v2/live/comparison.md) |
 
 ## Beat 1: the problem (0:00–0:18)
 
@@ -92,13 +95,14 @@ evidence.
 
 ## Beat 6: results (2:12–2:45)
 
-**On screen:** `evidence/v2/oracle.md` on GitHub, then `evidence/v2/eval_suite_v3.md`.
+**On screen:** `evidence/v2/oracle.md` on GitHub, then `evidence/v2/eval_suite_v3.md`,
+then `evidence/v2/live/comparison.md`.
 
 > "On the free stub, fifteen of fifteen scenarios pass. Against a separate answer
-> key, none of nine thousand, four hundred and eighty false claims shipped.
-> Under our original expectations it's nine of ten, and we publish that miss.
-> Ninety-five percent of runs finish within twenty-one milliseconds, because there's no
-> model call in them."
+> key, none of nine thousand, four hundred and eighty false claims shipped. Under our
+> original expectations it's nine of ten, and we publish that miss. We also ran three
+> live models, once per scenario. Of their two hundred and twelve claims, two were
+> rejected. Both named the cause before the evidence was in."
 
 ## Beat 7: close (2:45–3:00)
 
@@ -106,12 +110,6 @@ evidence.
 
 > "It's live at the link below, and one command runs it on your own machine. Try to
 > get a false claim past it."
-
-## If live results are published
-
-Add one sentence to Beat 6, with the numbers from `evidence/v2/live/comparison.md`
-on screen: how many claims each model drafted, how many were rejected, and what it
-cost. Leave it out if that file does not exist.
 
 ## Before recording
 

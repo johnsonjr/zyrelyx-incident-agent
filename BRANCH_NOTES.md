@@ -6,7 +6,9 @@
 - **Starting point:** v1, commit `7329cb5`. The same commit is preserved on
   `backup/submitted-v1-2026-12-05`.
 - **Window:** built within the official Dec 1–31, 2026 submission window.
-- **Spend:** $0. Every v2 run, test and measurement used the deterministic stub.
+- **Spend:** $0. Every run, test and measurement of the rebuild used the
+  deterministic stub. The live evaluation came later and is in the
+  [cost ledger](evidence/COST_LEDGER.md).
 
 ## What changed
 

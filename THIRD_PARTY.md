@@ -74,13 +74,13 @@ None of these are in the application or its image.
 | Tool | Used for |
 |---|---|
 | Cursor agents | Wrote much of v2's code, tests and docs under JJ's direction. Their commits are authored as "Cursor Agent" |
-| OpenAI Codex | Audited the published v1 repository. See [CODEX_QA_REPORT.md](CODEX_QA_REPORT.md) |
+| OpenAI Codex | Audited the published v1 repository, see [CODEX_QA_REPORT.md](CODEX_QA_REPORT.md), and reviewed v2's Dec 29 upgrade |
 
 ## External services
 
 | Service | Terms | Used for |
 |---|---|---|
-| OpenRouter API | Commercial API | Optional live model route (Claude Haiku 4.5), only when a key is configured. Also `eval/live_run.py`, which by default evaluates Claude Sonnet 5.6, Gemini Helium and GPT-6.2 Sol. Without a key, that command only reads OpenRouter's public price list |
+| OpenRouter API | Commercial API | Optional live model route (Claude Haiku 4.5), only when a key is configured. Also `eval/live_run.py`, which evaluated Claude Sonnet 5.6, Gemini Helium and GPT-6.2 Sol on Dec 29, 2026. Without a key, that command only reads OpenRouter's public price lists |
 | Anthropic Claude API | Commercial API | Optional direct model route (Claude Haiku 5.5), only when a key is configured |
 
 The judge workspace, container and CI use neither service.

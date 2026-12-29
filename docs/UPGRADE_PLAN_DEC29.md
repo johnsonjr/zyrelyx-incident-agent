@@ -163,6 +163,14 @@ all read the same checks, so they cannot disagree.
   are now more than double the true one. The check also requires at least 90 attempts
   instead of 100, because there are only 93 facts to change.
 
+- **Review of the finished work found two holes.** Both came from Codex.
+  - A price cap can't limit what a provider charges for writing a prompt to its cache.
+    Requests now go only to named providers whose every price is listed and fits what
+    was set aside.
+  - The surge rule took three busy readings for three minutes in a row, even with
+    minutes missing between them. The crash rule did the same, and the retry storm took
+    a missing minute for a quiet one. A missing minute now counts as unknown.
+
 ## Before, measured on `5da3bd5`
 
 508 tests pass. Suite v2 passes 10 of 10 and v1 passes 9 of 10. The breaker catches
@@ -176,3 +184,12 @@ catches 10 of 10 false claims and 93 of 93 altered facts, and judges all 16 pair
 cause and incident correctly. The answer key ships 0 of 9,480 false claims and all
 2,930 true ones. A plain retry-storm run, called core outage before, ships 12 claims
 and rejects none. A false alarm ships 5 and rejects none.
+
+## After, on live models
+
+The three models passed 7 of 7 scenarios each. They drafted 212 claims and 210 shipped.
+The other two named the retry storm as the cause on its first ten minutes, which don't
+establish it yet. The run counted $0.4543 of its $1.00 budget. It was made before the two
+fixes above, and every saved claim gets the same verdict after them. See
+[the comparison](../evidence/v2/live/comparison.md) for what one run per scenario can't
+show.
